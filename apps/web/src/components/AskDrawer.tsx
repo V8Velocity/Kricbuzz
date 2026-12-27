@@ -77,22 +77,29 @@ export function AskDrawer({
   const titleId = useId();
   const voiceSupported = getSpeechRecognitionCtor() !== null;
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) {
       return;
     }
     const timer = window.setTimeout(() => inputRef.current?.focus(), 20);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, onClose]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
 
   if (!open) {
     return null;

@@ -39,11 +39,14 @@ export function AuthDialog({
     }
   }, [open, initialMode]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Focus first field ONLY when dialog opens or switches login/signup mode (never on live ball re-renders)
   useEffect(() => {
     if (!open) {
       return;
     }
-
     const focusTimer = window.setTimeout(() => {
       if (mode === 'signup') {
         nameInputRef.current?.focus();
@@ -51,20 +54,22 @@ export function AuthDialog({
         emailInputRef.current?.focus();
       }
     }, 10);
+    return () => window.clearTimeout(focusTimer);
+  }, [open, mode]);
 
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !submitting) {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, mode, submitting, onClose]);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, submitting]);
 
   if (!open) {
     return null;
