@@ -1,0 +1,504 @@
+# Krikbuzz Live — API & Realtime Contract
+
+This document is the authoritative HTTP and WebSocket contract for Krikbuzz Live.
+
+- **No `/v1` prefix** — all REST endpoints live directly under `/api/...`.
+- **No Socket.IO framing** — realtime streaming uses native RFC 6455 WebSockets at `/ws`.
+- **No auth wall on public scores** — matches, balls, leaderboard, and chat history are publicly readable.
+- **JSON & Bearer tokens** — protected endpoints accept `Authorization: Bearer <token>` and `Content-Type: application/json`.
+
+---
+
+## Core Domain Conventions
+
+### 1. One-Based Innings and Over Numbers
+
+- **`innings`** is **1-based**: `1` (first innings) or `2` (second innings / chase).
+- **`over`** in API requests, deliveries, and predictions is **1-based**: `1` through `20` for T20.
+  - Example: The very first legal delivery of an innings is `innings: 1, over: 1, ballInOver: 1`.
+  - Example: `POST /api/matches/demo/predictions` with `{ "innings": 1, "over": 16, "bucket": "6-10" }` predicts the 16th over (spanning legal balls 91–96 plus any extras bowled in that over).
+
+### 2. Zero-Based Completed Overs Display
+
+- **`snapshot.score.oversDisplay`** uses standard cricket broadcast **zero-based completed overs** computed from legal balls only:
+  - `completedOvers = Math.floor(legalBalls / 6)`
+  - `ballsInCurrentOver = legalBalls % 6`
+  - `oversDisplay = "${completedOvers}.${ballsInCurrentOver}"`
+- Examples:
+  - Start of innings (`0` legal balls): `oversDisplay: "0.0"`, `currentOver: 1`.
+  - After 3 legal balls in over 15 (`87` legal balls): `oversDisplay: "14.3"`, `currentOver: 15`.
+  - After all 20 overs (`120` legal balls): `oversDisplay: "20.0"`.
+
+### 3. Internal Edition ID & Monotonic `seq`
+
+- Match `demo` runs continuously as a clearly labelled T20 simulation (`India vs Australia`).
+- Every time a simulated match finishes and loops into a new simulated match, **`currentEdition` increments by 1** (`1, 2, 3, ...`) and a new row is created in `match_editions`.
+- **`seq` NEVER resets** across innings, server restarts, or simulation editions. Every delivery in `deliveries` has a globally unique, strictly increasing `(match_id, seq)` cursor so reconnecting clients can always resume with `since=<lastSeq>`.
+- Predictions and leaderboard standings are scoped by `(match_id, edition)` so each loop starts a clean competition while preserving historical records.
+
+### 4. Server-Computed `nextPrediction`
+
+- Every match summary and snapshot includes a server-computed `nextPrediction` object so clients never guess which over is open:
+  - Before the first delivery (legal or wide/no-ball) of `currentOver`, `currentOver` itself is open (`deliveriesInCurrentOver === 0`).
+  - As soon as the first delivery of `currentOver` is bowled (`deliveriesInCurrentOver >= 1`), `currentOver` is locked and `currentOver + 1` opens (unless `currentOver === oversLimit`, in which case `open: false, closedReason: "final_over_in_progress"`).
+  - During `innings_break` after innings 1, `innings: 2, over: 1` is open.
+  - When `status === "completed"`, `open: false, closedReason: "match_completed"`.
+
+```json
+{
+  "open": true,
+  "edition": 1,
+  "innings": 1,
+  "over": 1,
+  "buckets": ["0-5", "6-10", "11+"],
+  "locksAt": "Locks on first delivery of over 1",
+  "legalBallsUntilOverStarts": 0,
+  "closedReason": null
+}
+```
+
+---
+
+## Standard Error Envelope
+
+All error responses return a consistent JSON structure:
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "Match \"unknown\" was not found.",
+    "details": [{ "path": "id", "message": "Required" }],
+    "retryable": false
+  }
+}
+```
+
+| Error Code                 | HTTP Status | Meaning                                                                             |
+| -------------------------- | ----------- | ----------------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`         | `400`       | Invalid query parameters, JSON syntax, or body schema                               |
+| `UNAUTHORIZED`             | `401`       | Missing, invalid, expired, or revoked Bearer token                                  |
+| `FORBIDDEN`                | `403`       | Authenticated user lacks required role (e.g., non-admin calling simulate)           |
+| `NOT_FOUND`                | `404`       | Match, route, or resource does not exist                                            |
+| `CONFLICT`                 | `409`       | Duplicate unique resource (e.g., existing email)                                    |
+| `PREDICTION_CLOSED`        | `409`       | Target over has already started or is not the next eligible over                    |
+| `PREDICTION_STALE_EDITION` | `409`       | Submitted edition no longer matches active match edition                            |
+| `PREDICTION_DUPLICATE`     | `409`       | User already locked a prediction for `(match, edition, innings, over)`              |
+| `MODERATION_BLOCKED`       | `422`       | Chat or display content rejected by moderation                                      |
+| `RATE_LIMITED`             | `429`       | Sliding-window rate limit exceeded (includes `Retry-After` header)                  |
+| `MODERATION_UNAVAILABLE`   | `503`       | Moderation provider timed out/failed (retryable; never publishes unchecked content) |
+| `SERVICE_UNAVAILABLE`      | `503`       | Upstream dependency temporarily unavailable                                         |
+| `INTERNAL_ERROR`           | `500`       | Unexpected server failure                                                           |
+
+---
+
+## REST Endpoints
+
+### Implemented in Phase 01
+
+#### `GET /api/health`
+
+Exact evaluator liveness check.
+
+- **Auth**: Public
+- **Status Codes**: `200 OK`
+- **Response**:
+
+```json
+{
+  "status": "ok"
+}
+```
+
+#### `GET /api/health/ready`
+
+Operational dependency check (PostgreSQL and Redis).
+
+- **Auth**: Public
+- **Status Codes**: `200 OK` (all dependencies healthy) | `503 Service Unavailable` (degraded)
+- **Response**:
+
+```json
+{
+  "status": "ready",
+  "dependencies": {
+    "postgres": "ok",
+    "redis": "ok"
+  }
+}
+```
+
+#### `GET /api/matches`
+
+Returns all matches, including the seeded `demo` T20 simulation (`India vs Australia`), with playing XIs, committed snapshot, and server-computed `nextPrediction`.
+
+- **Auth**: Public
+- **Status Codes**: `200 OK`
+- **Response Example**:
+
+```json
+{
+  "matches": [
+    {
+      "id": "demo",
+      "slug": "ind-vs-aus-t20-demo",
+      "title": "India vs Australia",
+      "format": "T20",
+      "status": "live",
+      "isSimulation": true,
+      "simulationLabel": "T20 Simulation · Continuous Demo",
+      "oversLimit": 20,
+      "venue": {
+        "name": "Wankhede Stadium",
+        "city": "Mumbai",
+        "country": "India"
+      },
+      "teams": {
+        "home": {
+          "code": "IND",
+          "name": "India",
+          "shortName": "IND",
+          "primaryColor": "#1D63ED",
+          "accentColor": "#FF9933",
+          "players": ["...11 players..."]
+        },
+        "away": {
+          "code": "AUS",
+          "name": "Australia",
+          "shortName": "AUS",
+          "primaryColor": "#F5C400",
+          "accentColor": "#006A4E",
+          "players": ["...11 players..."]
+        }
+      },
+      "currentEdition": 1,
+      "currentInnings": 1,
+      "lastSeq": 0,
+      "nextPrediction": {
+        "open": true,
+        "edition": 1,
+        "innings": 1,
+        "over": 1,
+        "buckets": ["0-5", "6-10", "11+"],
+        "locksAt": "Locks on first delivery of over 1",
+        "legalBallsUntilOverStarts": 0,
+        "closedReason": null
+      },
+      "snapshot": {
+        "matchId": "demo",
+        "lastSeq": 0,
+        "edition": 1,
+        "innings": 1,
+        "status": "live",
+        "battingTeamCode": "IND",
+        "bowlingTeamCode": "AUS",
+        "score": {
+          "innings": 1,
+          "battingTeamCode": "IND",
+          "bowlingTeamCode": "AUS",
+          "runs": 0,
+          "wickets": 0,
+          "legalBalls": 0,
+          "oversDisplay": "0.0",
+          "completedOvers": 0,
+          "ballsInCurrentOver": 0,
+          "currentOver": 1,
+          "deliveriesInCurrentOver": 0,
+          "status": "live"
+        },
+        "firstInningsSummary": null,
+        "target": null,
+        "runsNeeded": null,
+        "ballsRemaining": 120,
+        "crr": 0,
+        "rrr": null,
+        "freeHit": false,
+        "batters": [
+          {
+            "playerId": "ind-rohit",
+            "name": "Rohit Sharma",
+            "shortName": "R. Sharma",
+            "runs": 0,
+            "balls": 0,
+            "fours": 0,
+            "sixes": 0,
+            "strikeRate": 0,
+            "onStrike": true
+          },
+          {
+            "playerId": "ind-jaiswal",
+            "name": "Yashasvi Jaiswal",
+            "shortName": "Y. Jaiswal",
+            "runs": 0,
+            "balls": 0,
+            "fours": 0,
+            "sixes": 0,
+            "strikeRate": 0,
+            "onStrike": false
+          }
+        ],
+        "bowler": {
+          "playerId": "aus-starc",
+          "name": "Mitchell Starc",
+          "shortName": "M. Starc",
+          "overs": "0.0",
+          "legalBalls": 0,
+          "maidens": 0,
+          "runsConceded": 0,
+          "wickets": 0,
+          "economy": 0
+        },
+        "thisOver": [],
+        "lastDeliveryOutcome": null,
+        "situationText": "India won the toss and elected to bat first · Awaiting first delivery",
+        "resultText": null,
+        "nextPrediction": {
+          "open": true,
+          "edition": 1,
+          "innings": 1,
+          "over": 1,
+          "buckets": ["0-5", "6-10", "11+"],
+          "locksAt": "Locks on first delivery of over 1",
+          "legalBallsUntilOverStarts": 0,
+          "closedReason": null
+        },
+        "updatedAt": "2026-12-27T00:00:00.000Z"
+      },
+      "updatedAt": "2026-12-27T00:00:00.000Z"
+    }
+  ]
+}
+```
+
+#### `GET /api/matches/:id`
+
+Returns a single match by ID.
+
+- **Auth**: Public
+- **Status Codes**: `200 OK` | `404 Not Found`
+- **Response**: `{ "match": MatchSummary }`
+
+---
+
+### Scheduled Contract Endpoints (Phases 02–09)
+
+The schemas and error types for these routes are defined in `packages/shared` now so all phases implement one unified contract:
+
+| Method & Path                            | Phase    | Auth                     | Request / Query                               | Response                                                                     |
+| ---------------------------------------- | -------- | ------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------- |
+| `POST /api/auth/signup`                  | Phase 02 | Public                   | `{ "email", "password", "name" }`             | `201 { "token", "user": { "id", "name", "email", "role": "fan" } }`          |
+| `POST /api/auth/login`                   | Phase 02 | Public                   | `{ "email", "password" }`                     | `200 { "token", "user": { "id", "name", "email", "role" } }`                 |
+| `POST /api/auth/logout`                  | Phase 02 | Bearer                   | —                                             | `204 No Content`                                                             |
+| `GET /api/matches/:id/balls?since=<seq>` | Phase 03 | Public                   | Query `since` (int >= 0, default 0)           | `200 { "balls": Delivery[] }` (all `seq > since`, ascending)                 |
+| `POST /api/matches/:id/simulate`         | Phase 03 | Admin Bearer             | Optional control payload                      | `200` / `201` committed delivery & snapshot                                  |
+| `POST /api/matches/:id/predictions`      | Phase 06 | Fan/Admin Bearer         | `{ "innings", "over", "bucket", "edition"? }` | `201` created prediction (`bucket` in `"0-5" \| "6-10" \| "11+"`)            |
+| `GET /api/matches/:id/leaderboard`       | Phase 06 | Public                   | Optional `edition`                            | `200 { "matchId", "edition", "entries": [...] }`                             |
+| `GET /api/matches/:id/chat`              | Phase 07 | Public                   | Cursor pagination (`before`, `limit`)         | `200 { "messages": ChatMessage[], "nextCursor" }`                            |
+| `POST /api/matches/:id/chat`             | Phase 07 | Fan/Admin Bearer         | `{ "text" }`                                  | `201 { "message": ChatMessage }` (`422` if moderated, `429` if rate-limited) |
+| `POST /api/matches/:id/ask`              | Phase 08 | Public (quota-protected) | `{ "question" }`                              | `200 { "answer", "asOfSeq", "source", "evidence" }`                          |
+
+---
+
+## Native WebSocket Contract
+
+### Endpoint
+
+`WS /ws?matchId=<id>&since=<seq>`
+
+- Routed through the **same origin** as HTTP (via Vite dev proxy in development, Express/reverse proxy in production).
+- **Query validation**:
+  - `matchId`: required non-empty string; must exist in `matches`.
+  - `since`: optional non-negative integer (defaults to `0`).
+- **Origin validation**: If a browser sends an `Origin` header, it must match `CORS_ORIGIN` or the request `Host`. Disallowed origins receive HTTP `403 Forbidden` during upgrade.
+- **Heartbeat**: Server sends RFC 6455 ping frames periodically; clients may also send `{"type":"ping"}` and receive `{"type":"pong","serverTime":"..."}`.
+
+### Close Codes
+
+| Code   | Constant              | Meaning                                                                |
+| ------ | --------------------- | ---------------------------------------------------------------------- |
+| `1000` | `NORMAL`              | Clean disconnect                                                       |
+| `1001` | `GOING_AWAY`          | Server shutting down gracefully                                        |
+| `4000` | `INVALID_PARAMS`      | Missing/invalid `matchId` or negative/non-integer `since`              |
+| `4003` | `INVALID_ORIGIN`      | Disallowed `Origin`                                                    |
+| `4004` | `MATCH_NOT_FOUND`     | Requested `matchId` does not exist                                     |
+| `4008` | `SLOW_CONSUMER_RETRY` | Client send queue exceeded bound; reconnect with last contiguous `seq` |
+
+### Server-to-Client Event Payloads
+
+Every message is an individual JSON object with a top-level `type` discriminator:
+
+#### `hello` (Phase 01+)
+
+Sent immediately after validating the match and registering the socket:
+
+```json
+{
+  "type": "hello",
+  "matchId": "demo",
+  "edition": 1,
+  "lastSeq": 0,
+  "since": 0,
+  "nextPrediction": {
+    "open": true,
+    "edition": 1,
+    "innings": 1,
+    "over": 1,
+    "buckets": ["0-5", "6-10", "11+"],
+    "locksAt": "Locks on first delivery of over 1",
+    "legalBallsUntilOverStarts": 0,
+    "closedReason": null
+  },
+  "serverTime": "2026-12-27T00:00:00.000Z"
+}
+```
+
+#### `ball` (Phase 04+)
+
+Individual delivery event delivered in strictly increasing `seq` order:
+
+```json
+{
+  "type": "ball",
+  "matchId": "demo",
+  "seq": 1,
+  "edition": 1,
+  "innings": 1,
+  "over": 1,
+  "ballInOver": 1,
+  "deliveryInOver": 1,
+  "legalBall": true,
+  "outcome": {
+    "runsBat": 4,
+    "runsExtra": 0,
+    "runsTotal": 4,
+    "extraType": "none",
+    "isWicket": false,
+    "wicketType": null,
+    "dismissedPlayerId": null,
+    "isBoundary": true,
+    "boundaryType": "4",
+    "isFreeHit": false,
+    "outcomeCode": "4"
+  },
+  "commentaryText": "M. Starc to R. Sharma, FOUR runs.",
+  "commentarySource": "deterministic",
+  "snapshot": { "...MatchSnapshot..." },
+  "serverTime": "2026-12-27T00:00:02.400Z"
+}
+```
+
+#### `commentary` (Phase 08+)
+
+Asynchronous grounded AI commentary patch keyed by `seq` (never emits a duplicate `ball` event):
+
+```json
+{
+  "type": "commentary",
+  "matchId": "demo",
+  "seq": 1,
+  "text": "Starc pitches up outside off and Rohit leans into a crisp boundary for four.",
+  "source": "ai",
+  "serverTime": "2026-12-27T00:00:03.100Z"
+}
+```
+
+#### `chat` (Phase 07+)
+
+Approved moderated fan message (never includes email):
+
+```json
+{
+  "type": "chat",
+  "matchId": "demo",
+  "message": {
+    "id": "9a0d2d7b-6e8b-4a56-9a3f-f254f7be9f10",
+    "matchId": "demo",
+    "userId": "3f8c2a6b-11a7-46c0-87dd-2f89ad8f0123",
+    "authorName": "Aarav",
+    "text": "What a start by Rohit!",
+    "createdAt": "2026-12-27T00:00:05.000Z"
+  },
+  "serverTime": "2026-12-27T00:00:05.050Z"
+}
+```
+
+#### `leaderboard` (Phase 06+)
+
+Post-commit standings broadcast after over settlement:
+
+```json
+{
+  "type": "leaderboard",
+  "matchId": "demo",
+  "edition": 1,
+  "settledInnings": 1,
+  "settledOver": 1,
+  "entries": [
+    {
+      "rank": 1,
+      "userId": "3f8c2a6b-11a7-46c0-87dd-2f89ad8f0123",
+      "name": "Aarav",
+      "points": 10,
+      "exactHits": 1,
+      "totalPredictions": 1
+    }
+  ],
+  "serverTime": "2026-12-27T00:00:15.000Z"
+}
+```
+
+#### `summary` (Phase 09+)
+
+Grounded 3-highlight innings summary:
+
+```json
+{
+  "type": "summary",
+  "matchId": "demo",
+  "edition": 1,
+  "innings": 1,
+  "language": "en",
+  "items": [
+    {
+      "id": "h1",
+      "category": "batting",
+      "text": "Rohit Sharma top-scored with 64 off 38.",
+      "seqRefs": [42, 71]
+    },
+    {
+      "id": "h2",
+      "category": "bowling",
+      "text": "Mitchell Starc led Australia with 3/28.",
+      "seqRefs": [18, 99, 114]
+    },
+    {
+      "id": "h3",
+      "category": "turning_point",
+      "text": "Over 17 yielded 22 runs to swing momentum.",
+      "seqRefs": [97, 98, 100]
+    }
+  ],
+  "source": "ai",
+  "asOfSeq": 124,
+  "serverTime": "2026-12-27T00:05:00.000Z"
+}
+```
+
+#### `error` and `pong` (Phase 01+)
+
+```json
+{
+  "type": "error",
+  "code": "NOT_FOUND",
+  "message": "Match \"unknown\" was not found.",
+  "retryable": false,
+  "serverTime": "2026-12-27T00:00:00.000Z"
+}
+```
+
+```json
+{
+  "type": "pong",
+  "serverTime": "2026-12-27T00:00:00.000Z"
+}
+```

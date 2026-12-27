@@ -1,0 +1,41 @@
+{
+  "name": "@krikbuzz/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "dev:worker": "tsx watch src/worker/simulator.ts",
+    "start": "node dist/index.js",
+    "start:worker": "node dist/worker/simulator.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "tsx src/db/migrate.ts",
+    "db:migrate:test": "tsx src/db/migrate.ts --test",
+    "db:seed": "tsx src/db/seed.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@krikbuzz/shared": "0.1.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "drizzle-orm": "^0.40.0",
+    "express": "^5.0.1",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.6.0",
+    "pg": "^8.14.1",
+    "pino": "^9.6.0",
+    "ws": "^8.18.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.0",
+    "@types/pg": "^8.11.11",
+    "@types/supertest": "^6.0.2",
+    "@types/ws": "^8.5.14",
+    "drizzle-kit": "^0.30.5",
+    "supertest": "^7.0.0"
+  }
+}
