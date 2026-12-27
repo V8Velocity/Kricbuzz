@@ -6,18 +6,28 @@ export interface AskDrawerProps {
   open: boolean;
   matchId: string;
   matchTitle: string;
+  battingTeamName: string;
+  isChase: boolean;
   authToken: string | null;
   isOffline: boolean;
   onClose: () => void;
   onSelectEvidence?: (ref: AskEvidenceRef) => void;
 }
 
-const STARTER_PROMPTS = [
-  'Who is the top scorer?',
-  'Abhi score aur run rate kya hai?',
-  'India ko jeetne ke liye kitne runs chahiye?',
-  'How many runs came off the last over?',
-];
+export function buildAskStarterPrompts(params: {
+  battingTeamName: string;
+  isChase: boolean;
+}): string[] {
+  const { battingTeamName, isChase } = params;
+  return [
+    'Who is the top scorer?',
+    'Abhi score aur run rate kya hai?',
+    isChase
+      ? `${battingTeamName} ko jeetne ke liye kitne runs chahiye?`
+      : `${battingTeamName} ke kitne boundaries aur wickets hue?`,
+    'How many runs came off the last over?',
+  ];
+}
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -57,11 +67,14 @@ export function AskDrawer({
   open,
   matchId,
   matchTitle,
+  battingTeamName,
+  isChase,
   authToken,
   isOffline,
   onClose,
   onSelectEvidence,
 }: AskDrawerProps) {
+  const starterPrompts = buildAskStarterPrompts({ battingTeamName, isChase });
   const [question, setQuestion] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -233,7 +246,7 @@ export function AskDrawer({
               Try asking (English or Hinglish)
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
-              {STARTER_PROMPTS.map((prompt) => (
+              {starterPrompts.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { InningsScorecardDetail, MatchSummary } from '@krikbuzz/shared';
-import { buildOverChartPoints, computePhaseBreakdown } from './AnalysisPanel';
+import {
+  buildAnalysisViewModel,
+  buildOverChartPoints,
+  computePhaseBreakdown,
+} from './AnalysisPanel';
 
 function makeInnings(): InningsScorecardDetail {
   return {
@@ -245,5 +249,59 @@ describe('AnalysisPanel chart & phase calculations', () => {
       expect(middle.oversDisplay, tc.name).toBe(tc.expectedOvers);
       expect(middle.runRate, tc.name).toBe(tc.expectedRate);
     }
+  });
+
+  it('Issue 4 regression: chart accessible summary, plotted bars, and phase totals stay unified when scorecard lags behind live match', () => {
+    // Reproduce exact retest scenario:
+    // Scorecard is still at 7.0 overs (54/3), while live match WS snapshot already moved to 7.1 (57/3)!
+    const scorecardAt7_0: InningsScorecardDetail = {
+      ...makeInnings(),
+      runs: 54,
+      wickets: 3,
+      legalBalls: 42,
+      oversDisplay: '7.0',
+      overs: [
+        { over: 1, runs: 8, wickets: 1, legalBalls: 6, bowlerId: 'aus-starc' },
+        { over: 2, runs: 6, wickets: 0, legalBalls: 6, bowlerId: 'aus-hazlewood' },
+        { over: 3, runs: 10, wickets: 1, legalBalls: 6, bowlerId: 'aus-starc' },
+        { over: 4, runs: 8, wickets: 0, legalBalls: 6, bowlerId: 'aus-cummins' },
+        { over: 5, runs: 7, wickets: 1, legalBalls: 6, bowlerId: 'aus-hazlewood' },
+        { over: 6, runs: 8, wickets: 0, legalBalls: 6, bowlerId: 'aus-cummins' },
+        { over: 7, runs: 7, wickets: 0, legalBalls: 6, bowlerId: 'aus-zampa' },
+      ],
+    };
+
+    const liveMatchAt7_1 = makeMatchForPartialOver();
+    liveMatchAt7_1.lastSeq = 43;
+    liveMatchAt7_1.snapshot.score.runs = 57;
+    liveMatchAt7_1.snapshot.score.wickets = 3;
+    liveMatchAt7_1.snapshot.score.legalBalls = 43;
+    liveMatchAt7_1.snapshot.score.oversDisplay = '7.1';
+    liveMatchAt7_1.snapshot.score.currentOver = 8;
+    liveMatchAt7_1.snapshot.thisOver = [
+      {
+        seq: 43,
+        outcomeCode: '3',
+        runsTotal: 3,
+        legalBall: true,
+        isWicket: false,
+        isBoundary: false,
+      },
+    ];
+
+    const vm = buildAnalysisViewModel(scorecardAt7_0, liveMatchAt7_1, 42);
+
+    // Every single surface (plotted bars, phase sums, accessible summary) MUST agree on 54/3 at 7.0!
+    const sumBarRuns = vm.points.reduce((s, p) => s + p.runs, 0);
+    const sumPhaseRuns = vm.phases.reduce((s, p) => s + p.runs, 0);
+    expect(sumBarRuns).toBe(54);
+    expect(sumPhaseRuns).toBe(54);
+    expect(vm.totalRuns).toBe(54);
+    expect(vm.totalWickets).toBe(3);
+    expect(vm.oversDisplay).toBe('7.0');
+    expect(vm.isLagging).toBe(true);
+    expect(vm.chartSummaryText).toContain('54/3');
+    expect(vm.chartSummaryText).toContain('7.0 overs');
+    expect(vm.chartSummaryText).not.toContain('57/3');
   });
 });

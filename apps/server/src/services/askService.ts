@@ -37,6 +37,87 @@ const UNSUPPORTED_PATTERN =
 const HINGLISH_SIGNAL_PATTERN =
   /\b(kitne|kitni|chahiye|bachi|bache|jeetne|abhi|kya|hue|hain|mein|ko|pichla)\b/i;
 
+export function detectMentionedTeam(
+  question: string,
+  homeTeam: { code: string; name: string },
+  awayTeam: { code: string; name: string },
+): { code: string; name: string } | null {
+  const q = question.toLowerCase();
+  const matchesTeam = (team: { code: string; name: string }) => {
+    const nameRe = new RegExp(
+      `\\b${team.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+      'i',
+    );
+    const codeRe = new RegExp(
+      `\\b${team.code.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+      'i',
+    );
+    return nameRe.test(q) || codeRe.test(q);
+  };
+  const homeHit = matchesTeam(homeTeam);
+  const awayHit = matchesTeam(awayTeam);
+  if (homeHit && !awayHit) return homeTeam;
+  if (awayHit && !homeHit) return awayTeam;
+  return null;
+}
+
+export interface FormatChaseAnswerInput {
+  question: string;
+  matchStatus: MatchSummary['status'];
+  resultText: string | null;
+  homeTeam: { code: string; name: string };
+  awayTeam: { code: string; name: string };
+  battingTeamCode: string;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  oversLimit: number;
+  target: number | null;
+  rrr: number | null;
+}
+
+/**
+ * Pure batting/defending-aware chase formatter.
+ * Explains roles explicitly when a question names the defending side during a chase.
+ */
+export function formatChaseAnswer(input: FormatChaseAnswerInput): string {
+  const battingTeam =
+    input.battingTeamCode === input.homeTeam.code ? input.homeTeam : input.awayTeam;
+  const bowlingTeam =
+    input.battingTeamCode === input.homeTeam.code ? input.awayTeam : input.homeTeam;
+  const oversDisp = formatCompletedOvers(input.legalBalls);
+  const isHinglish = HINGLISH_SIGNAL_PATTERN.test(input.question);
+
+  if (input.matchStatus === 'completed') {
+    const resultSummary = input.resultText ?? 'This match edition has already finished.';
+    return isHinglish
+      ? `Match khatam ho chuka hai: ${resultSummary}`
+      : `The match has already concluded: ${resultSummary}`;
+  }
+
+  if (input.target === null) {
+    return isHinglish
+      ? `Abhi 1st innings chal rahi hai (${battingTeam.name} ${input.runs}/${input.wickets}, ${oversDisp} ov, ${bowlingTeam.name} bowling kar rahi hai). Chase target 1st innings ke baad set hoga.`
+      : `Innings 1 is still underway (${battingTeam.name} ${input.runs}/${input.wickets} in ${oversDisp} ov; ${bowlingTeam.name} are bowling). A chase target will be set after Innings 1 finishes.`;
+  }
+
+  const runsNeeded = Math.max(0, input.target - input.runs);
+  const ballsLeft = Math.max(0, input.oversLimit * 6 - input.legalBalls);
+  const defendingScore = Math.max(0, input.target - 1);
+  const mentioned = detectMentionedTeam(input.question, input.homeTeam, input.awayTeam);
+  const namedDefendingSide = mentioned !== null && mentioned.code === bowlingTeam.code;
+
+  if (namedDefendingSide) {
+    return isHinglish
+      ? `${bowlingTeam.name} ${defendingScore} defend kar rahi hai. ${battingTeam.name} ko ${ballsLeft} balls mein ${runsNeeded} runs chahiye.`
+      : `${bowlingTeam.name} are defending ${defendingScore}. ${battingTeam.name} need ${runsNeeded} runs from ${ballsLeft} balls.`;
+  }
+
+  return isHinglish
+    ? `${battingTeam.name} ko ${ballsLeft} balls mein ${runsNeeded} runs chahiye.`
+    : `${battingTeam.name} need ${runsNeeded} runs from ${ballsLeft} balls (target ${input.target}, currently ${input.runs}/${input.wickets} in ${oversDisp} ov${input.rrr !== null ? `, RRR ${input.rrr.toFixed(2)}` : ''}).`;
+}
+
 /**
  * Deterministic English + Hinglish allowlisted intent router used when no live LLM is configured
  * or as a labelled fallback when the provider fails/times out.
@@ -295,50 +376,35 @@ export async function answerMatchQuestion(params: {
     }
 
     case 'target_chase': {
-      const battingTeamName =
-        snap.battingTeamCode === match.teams.home.code
-          ? match.teams.home.name
-          : match.teams.away.name;
       const oversDisp = formatCompletedOvers(activeInningsRow.legalBalls);
-      const isHinglish = HINGLISH_SIGNAL_PATTERN.test(question);
+      const answerText = formatChaseAnswer({
+        question,
+        matchStatus: match.status,
+        resultText: snap.resultText,
+        homeTeam: match.teams.home,
+        awayTeam: match.teams.away,
+        battingTeamCode: snap.battingTeamCode,
+        runs: activeInningsRow.runs,
+        wickets: activeInningsRow.wickets,
+        legalBalls: activeInningsRow.legalBalls,
+        oversLimit: match.oversLimit,
+        target: snap.target,
+        rrr: snap.rrr,
+      });
 
-      if (match.status === 'completed') {
-        const resultSummary = snap.resultText ?? 'This match edition has already finished.';
-        return AskResponseSchema.parse({
-          answer: isHinglish
-            ? `Match khatam ho chuka hai: ${resultSummary}`
-            : `The match has already concluded: ${resultSummary}`,
-          asOfSeq,
-          source: responseSource,
-          evidence: [{ kind: 'scorecard', label: `View scorecard (${oversDisp} ov)` }],
-        });
-      }
-
-      if (snap.target === null) {
-        return AskResponseSchema.parse({
-          answer: isHinglish
-            ? `Abhi 1st innings chal rahi hai (${battingTeamName} ${activeInningsRow.runs}/${activeInningsRow.wickets}, ${oversDisp} ov). Chase target 1st innings ke baad set hoga.`
-            : `Innings 1 is still underway (${battingTeamName} ${activeInningsRow.runs}/${activeInningsRow.wickets} in ${oversDisp} ov). A chase target will be set after Innings 1 finishes.`,
-          asOfSeq,
-          source: responseSource,
-          evidence: [{ kind: 'scorecard', label: `View scorecard` }],
-        });
-      }
-
-      const runsNeeded = Math.max(0, snap.target - activeInningsRow.runs);
-      const ballsLeft = Math.max(0, match.oversLimit * 6 - activeInningsRow.legalBalls);
-      const answerText = isHinglish
-        ? `${battingTeamName} ko ${ballsLeft} balls mein ${runsNeeded} runs chahiye.`
-        : `${battingTeamName} need ${runsNeeded} runs from ${ballsLeft} balls (target ${snap.target}, currently ${activeInningsRow.runs}/${activeInningsRow.wickets} in ${oversDisp} ov${snap.rrr !== null ? `, RRR ${snap.rrr.toFixed(2)}` : ''}).`;
+      const evidence: AskEvidenceRef[] =
+        match.status === 'completed' || snap.target === null
+          ? [{ kind: 'scorecard', label: `View scorecard (${oversDisp} ov)` }]
+          : [
+              { kind: 'ball', label: `Show ball ${oversDisp}`, seq: asOfSeq },
+              { kind: 'scorecard', label: `View scorecard` },
+            ];
 
       return AskResponseSchema.parse({
         answer: answerText,
         asOfSeq,
         source: responseSource,
-        evidence: [
-          { kind: 'ball', label: `Show ball ${oversDisp}`, seq: asOfSeq },
-          { kind: 'scorecard', label: `View scorecard` },
-        ],
+        evidence,
       });
     }
 

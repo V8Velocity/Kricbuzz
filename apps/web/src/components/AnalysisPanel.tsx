@@ -25,7 +25,7 @@ export interface OverChartPoint {
 
 export function buildOverChartPoints(
   activeInnings: InningsScorecardDetail,
-  match: MatchSummary,
+  _match?: MatchSummary,
 ): OverChartPoint[] {
   const points: OverChartPoint[] = activeInnings.overs.map((ov: ScorecardOverSummary) => ({
     over: ov.over,
@@ -35,28 +35,78 @@ export function buildOverChartPoints(
     isLivePartial: false,
   }));
 
-  // Include live in-progress over from authoritative snapshot if not yet pushed to completed overs
-  if (
-    activeInnings.status === 'live' &&
-    match.currentInnings === activeInnings.inningsNumber &&
-    match.snapshot.thisOver.length > 0
-  ) {
-    const liveOverNum = match.snapshot.score.currentOver;
-    if (!points.some((p) => p.over === liveOverNum)) {
-      const liveRuns = match.snapshot.thisOver.reduce((sum, chip) => sum + chip.runsTotal, 0);
-      const liveWickets = match.snapshot.thisOver.filter((chip) => chip.isWicket).length;
-      const liveLegalBalls = match.snapshot.thisOver.filter((chip) => chip.legalBall).length;
-      points.push({
-        over: liveOverNum,
-        runs: liveRuns,
-        wickets: liveWickets,
-        legalBalls: liveLegalBalls,
-        isLivePartial: true,
-      });
-    }
+  // Derive any in-progress partial over strictly from the SAME activeInnings snapshot
+  // so bars, table, phase totals, and accessible summary NEVER mix two different sequence snapshots.
+  const completedRuns = points.reduce((sum, p) => sum + p.runs, 0);
+  const completedWickets = points.reduce((sum, p) => sum + p.wickets, 0);
+  const completedLegalBalls = points.reduce((sum, p) => sum + p.legalBalls, 0);
+
+  const remRuns = Math.max(0, activeInnings.runs - completedRuns);
+  const remWickets = Math.max(0, activeInnings.wickets - completedWickets);
+  const remLegalBalls = Math.max(0, activeInnings.legalBalls - completedLegalBalls);
+
+  if (activeInnings.status === 'live' && (remRuns > 0 || remWickets > 0 || remLegalBalls > 0)) {
+    const nextOverNum = (points[points.length - 1]?.over ?? 0) + 1;
+    points.push({
+      over: nextOverNum,
+      runs: remRuns,
+      wickets: remWickets,
+      legalBalls: remLegalBalls,
+      isLivePartial: true,
+    });
   }
 
   return points.sort((a, b) => a.over - b.over);
+}
+
+export interface AnalysisViewModel {
+  points: OverChartPoint[];
+  phases: PhaseSummary[];
+  totalRuns: number;
+  totalWickets: number;
+  totalLegalBalls: number;
+  oversDisplay: string;
+  isLagging: boolean;
+  chartSummaryText: string;
+}
+
+/**
+ * Produces one mathematically consistent view model from a single `activeInnings` snapshot
+ * so the SVG bars, accessible `aria-label`/`<desc>`, visible/SR table, and phase breakdown
+ * ALWAYS match each other exactly — even while a scorecard refresh is delayed in flight.
+ */
+export function buildAnalysisViewModel(
+  activeInnings: InningsScorecardDetail,
+  match: MatchSummary,
+  scorecardLastSeq?: number,
+): AnalysisViewModel {
+  const points = buildOverChartPoints(activeInnings, match);
+  const phases = computePhaseBreakdown(points);
+  const totalRuns = points.reduce((sum, p) => sum + p.runs, 0);
+  const totalWickets = points.reduce((sum, p) => sum + p.wickets, 0);
+  const totalLegalBalls = points.reduce((sum, p) => sum + p.legalBalls, 0);
+  const oversDisplay = formatCompletedOvers(totalLegalBalls);
+
+  const isLagging =
+    scorecardLastSeq !== undefined &&
+    activeInnings.inningsNumber === match.currentInnings &&
+    scorecardLastSeq < match.lastSeq;
+
+  const chartSummaryText =
+    points.length === 0
+      ? `Runs per over chart for ${activeInnings.battingTeamCode}: no overs bowled yet.`
+      : `Runs per over chart for ${activeInnings.battingTeamCode} through ${oversDisplay} overs: ${totalRuns}/${totalWickets} across ${points.length} over(s). Highest over: ${Math.max(...points.map((p) => p.runs))} runs.`;
+
+  return {
+    points,
+    phases,
+    totalRuns,
+    totalWickets,
+    totalLegalBalls,
+    oversDisplay,
+    isLagging,
+    chartSummaryText,
+  };
 }
 
 export interface PhaseSummary {
@@ -138,8 +188,9 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
     );
   }
 
-  const points = buildOverChartPoints(activeInnings, match);
-  const phases = computePhaseBreakdown(points);
+  const viewModel = buildAnalysisViewModel(activeInnings, match, scorecard?.lastSeq);
+  const { points, phases, oversDisplay, isLagging, chartSummaryText, totalRuns, totalWickets } =
+    viewModel;
   const maxRuns = Math.max(12, ...points.map((p) => p.runs));
 
   // SVG chart geometry (clean 20-over scale)
@@ -153,12 +204,6 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
   const plotHeight = chartHeight - padTop - padBottom;
   const slotWidth = plotWidth / 20;
   const barWidth = Math.max(10, slotWidth - 8);
-
-  const totalWicketsPlotted = points.reduce((sum, p) => sum + p.wickets, 0);
-  const chartSummaryText =
-    points.length === 0
-      ? `Runs per over chart for ${activeInnings.battingTeamCode}: no overs bowled yet.`
-      : `Runs per over chart for ${activeInnings.battingTeamCode} across ${points.length} over(s), totaling ${activeInnings.runs} runs and ${totalWicketsPlotted} wicket(s). Highest over: ${Math.max(...points.map((p) => p.runs))} runs.`;
 
   return (
     <div className="space-y-5">
@@ -193,9 +238,15 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
       {/* Runs per Over Bar Chart + Wicket markers */}
       <section className="rounded-xl border border-slate-800 bg-canvas p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-            Runs per Over &amp; Wickets
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+              Runs per Over &amp; Wickets
+            </h3>
+            <span className="text-[11px] tabular-nums text-slate-400">
+              {activeInnings.battingTeamCode} {totalRuns}/{totalWickets} ({oversDisplay} ov)
+              {isLagging ? ' · updating…' : ''}
+            </span>
+          </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-sm bg-limeAccent" /> 11+ runs

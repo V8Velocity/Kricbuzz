@@ -60,7 +60,7 @@ import {
   type PredictionDraftEvaluation,
 } from './lib/drafts';
 import { loadOfflinePublicSnapshot, saveOfflinePublicSnapshot } from './lib/offlineStore';
-import { buildMissedRecap, type MissedRecap } from './lib/recap';
+import { buildLastLegalBallsRecap, buildMissedRecap, type MissedRecap } from './lib/recap';
 import {
   applyBallToStream,
   applyChatEvent,
@@ -71,9 +71,15 @@ import {
   computeReconnectDelayMs,
   createInitialStreamStore,
   saveStoredMatchCursor,
+  type BallFeedItem,
   type MatchStreamStore,
   type StreamConnectionState,
 } from './lib/streamState';
+import {
+  filterBallsForTimeline,
+  getAvailableTimelineInnings,
+  selectTimelineOvers,
+} from './lib/timeline';
 
 const INITIAL_RECENT_BALL_WINDOW = 24;
 const STALE_THRESHOLD_MS = 20_000;
@@ -122,12 +128,16 @@ export function App() {
   const wicketAlertsRef = useRef(wicketAlertsEnabled);
   wicketAlertsRef.current = wicketAlertsEnabled;
 
-  // Signature feature: "What did I miss?" recap, historical over scrubber, & persisted highlights
+  // Signature feature: "What did I miss?" recap, innings-scoped over scrubber, & persisted highlights
   const [missedRecap, setMissedRecap] = useState<MissedRecap | null>(null);
   const [historicalOver, setHistoricalOver] = useState<number | null>(null);
+  const [timelineInnings, setTimelineInnings] = useState<number | null>(null);
+  const [archiveBalls, setArchiveBalls] = useState<BallFeedItem[]>([]);
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
   const [summaries, setSummaries] = useState<WsSummaryEvent[]>([]);
   const awayFromSeqRef = useRef<number | null>(null);
+  const recapReqIdRef = useRef<number>(0);
+  const scorecardReqIdRef = useRef<number>(0);
 
   const cursorRef = useRef<number>(0);
   const hadConnectedOnceRef = useRef<boolean>(false);
@@ -346,17 +356,27 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [connectionState, lastSyncedAt]);
 
-  // Refresh full scorecard whenever Scorecard/Analysis tab is active and seq advances
+  // Refresh full scorecard whenever Scorecard/Analysis tab is active and seq advances;
+  // guard with request nonce so delayed out-of-order HTTP responses never overwrite newer state.
   const loadScorecard = useCallback(async (matchId: string, edition: number) => {
+    const reqId = ++scorecardReqIdRef.current;
     setScorecardLoading(true);
     setScorecardError(null);
     try {
       const data = await fetchScorecard(matchId, edition);
-      setScorecard(data);
+      if (reqId === scorecardReqIdRef.current) {
+        setScorecard((prev) =>
+          prev && prev.edition === data.edition && prev.lastSeq > data.lastSeq ? prev : data,
+        );
+      }
     } catch (err) {
-      setScorecardError(err instanceof Error ? err.message : 'Unable to fetch scorecard');
+      if (reqId === scorecardReqIdRef.current) {
+        setScorecardError(err instanceof Error ? err.message : 'Unable to fetch scorecard');
+      }
     } finally {
-      setScorecardLoading(false);
+      if (reqId === scorecardReqIdRef.current) {
+        setScorecardLoading(false);
+      }
     }
   }, []);
 
@@ -1166,89 +1186,220 @@ export function App() {
                   >
                     {activeTab === 'feed' && (
                       <div className="space-y-3">
-                        {/* Scrubbable over timeline + manual "Last 12 balls" recap button (44px touch targets) */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-canvas/80 p-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                              Timeline:
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setHistoricalOver(null)}
-                              className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-bold ${
-                                historicalOver === null
-                                  ? 'bg-limeAccent text-canvas'
-                                  : 'border border-slate-700 bg-panel text-slate-300'
-                              }`}
-                            >
-                              Live
-                            </button>
-                            {Array.from(new Set(ballFeed.map((b) => b.over)))
-                              .sort((a, b) => b - a)
-                              .slice(0, 6)
-                              .map((ov) => (
-                                <button
-                                  key={ov}
-                                  type="button"
-                                  onClick={() => setHistoricalOver(ov)}
-                                  className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-semibold tabular-nums ${
-                                    historicalOver === ov
-                                      ? 'border border-limeAccent bg-limeAccent/15 text-limeAccent'
-                                      : 'border border-slate-700 bg-panel text-slate-300 hover:text-white'
-                                  }`}
-                                >
-                                  Over {ov}
-                                </button>
-                              ))}
-                          </div>
+                        {/* Innings-scoped scrubbable over timeline + deterministic "Last 12 legal balls" snapshot */}
+                        {(() => {
+                          const activeTimelineInnings = timelineInnings ?? demoMatch.currentInnings;
+                          const isViewingPreviousInnings =
+                            activeTimelineInnings !== demoMatch.currentInnings;
+                          const combinedBalls =
+                            archiveBalls.length > 0
+                              ? [
+                                  ...ballFeed,
+                                  ...archiveBalls.filter(
+                                    (ab) => !ballFeed.some((bf) => bf.seq === ab.seq),
+                                  ),
+                                ].sort((a, b) => b.seq - a.seq)
+                              : ballFeed;
+                          const availableInnings =
+                            demoMatch.currentInnings === 2
+                              ? [1, 2]
+                              : getAvailableTimelineInnings(
+                                  combinedBalls,
+                                  demoMatch.currentEdition,
+                                  demoMatch.currentInnings,
+                                );
+                          const overShortcuts = selectTimelineOvers(combinedBalls, {
+                            edition: demoMatch.currentEdition,
+                            innings: activeTimelineInnings,
+                            maxShortcuts: 6,
+                          });
+                          const visibleBalls = filterBallsForTimeline(combinedBalls, {
+                            edition: demoMatch.currentEdition,
+                            innings: activeTimelineInnings,
+                            selectedOver: historicalOver,
+                            isViewingPreviousInnings,
+                          });
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const fromSeq = Math.max(0, demoMatch.lastSeq - 12);
-                              void fetchBallsSince(demoMatch.id, fromSeq)
-                                .then((recent) => {
-                                  const recap = buildMissedRecap(recent, fromSeq, 'manual_last_12');
-                                  if (recap) {
-                                    setMissedRecap(recap);
-                                  }
+                          const handleSwitchTimelineInnings = (inn: number) => {
+                            if (inn === demoMatch.currentInnings) {
+                              setTimelineInnings(null);
+                              setHistoricalOver(null);
+                              return;
+                            }
+                            setTimelineInnings(inn);
+                            setHistoricalOver(null);
+                            // Load earlier innings deliveries for this edition if not already in memory
+                            const hasInnBalls = combinedBalls.some(
+                              (b) => b.edition === demoMatch.currentEdition && b.innings === inn,
+                            );
+                            if (!hasInnBalls && demoMatch.lastSeq > 0) {
+                              void fetchBallsSince(demoMatch.id, 0, undefined, demoMatch.lastSeq)
+                                .then((all) => {
+                                  const mapped: BallFeedItem[] = all
+                                    .filter((d) => d.edition === demoMatch.currentEdition)
+                                    .map((d) => ({
+                                      seq: d.seq,
+                                      edition: d.edition,
+                                      innings: d.innings,
+                                      over: d.over,
+                                      ballInOver: d.ballInOver,
+                                      legalBall: d.legalBall,
+                                      runsTotal: d.outcome.runsTotal,
+                                      outcomeCode: d.outcome.outcomeCode,
+                                      isWicket: d.outcome.isWicket,
+                                      isBoundary: d.outcome.isBoundary,
+                                      commentaryText: d.commentaryText,
+                                      commentarySource: d.commentarySource,
+                                      serverTime: d.createdAt,
+                                    }));
+                                  setArchiveBalls(mapped);
                                 })
                                 .catch(() => undefined);
-                            }}
-                            disabled={demoMatch.lastSeq === 0}
-                            className="min-h-[44px] rounded-xl border border-limeAccent/45 bg-limeAccent/10 px-3 py-2 text-xs font-bold text-limeAccent hover:bg-limeAccent/20 disabled:opacity-40"
-                          >
-                            Last 12 balls recap
-                          </button>
-                        </div>
+                            }
+                          };
 
-                        {historicalOver !== null && (
-                          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                            <span>
-                              Historical view: showing Over {historicalOver} (live play continues at{' '}
-                              {demoMatch.snapshot.score.oversDisplay} ov)
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setHistoricalOver(null)}
-                              className="min-h-[44px] shrink-0 rounded-xl bg-limeAccent px-3 py-2 text-xs font-extrabold text-canvas"
-                            >
-                              Back to live
-                            </button>
-                          </div>
-                        )}
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-canvas/80 p-2.5 text-xs">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                                    Timeline:
+                                  </span>
 
-                        <LiveFeedPanel
-                          balls={
-                            historicalOver !== null
-                              ? ballFeed.filter((b) => b.over === historicalOver)
-                              : ballFeed
-                          }
-                          lastContiguousSeq={streamStore?.lastContiguousSeq ?? demoMatch.lastSeq}
-                          oversDisplay={demoMatch.snapshot.score.oversDisplay}
-                          highlightedSeq={highlightedSeq}
-                          onClearHighlight={() => setHighlightedSeq(null)}
-                        />
+                                  {availableInnings.length > 1 && (
+                                    <div
+                                      role="group"
+                                      aria-label="Timeline innings switch"
+                                      className="flex items-center gap-1 rounded-xl border border-slate-800 bg-panel p-1"
+                                    >
+                                      {availableInnings.map((inn) => (
+                                        <button
+                                          key={inn}
+                                          type="button"
+                                          onClick={() => handleSwitchTimelineInnings(inn)}
+                                          className={`min-h-[36px] rounded-lg px-2.5 py-1 text-xs font-bold ${
+                                            activeTimelineInnings === inn
+                                              ? 'bg-limeAccent text-canvas'
+                                              : 'text-slate-300 hover:text-white'
+                                          }`}
+                                        >
+                                          Inn {inn}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setTimelineInnings(null);
+                                      setHistoricalOver(null);
+                                    }}
+                                    className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-bold ${
+                                      historicalOver === null && !isViewingPreviousInnings
+                                        ? 'bg-limeAccent text-canvas'
+                                        : 'border border-slate-700 bg-panel text-slate-300'
+                                    }`}
+                                  >
+                                    Live
+                                  </button>
+
+                                  {overShortcuts.map((ov) => (
+                                    <button
+                                      key={`${activeTimelineInnings}-${ov}`}
+                                      type="button"
+                                      onClick={() => setHistoricalOver(ov)}
+                                      className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-semibold tabular-nums ${
+                                        historicalOver === ov
+                                          ? 'border border-limeAccent bg-limeAccent/15 text-limeAccent'
+                                          : 'border border-slate-700 bg-panel text-slate-300 hover:text-white'
+                                      }`}
+                                    >
+                                      Over {ov}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    // Freeze match, edition, innings, ending over, and endSeq at click time
+                                    const frozenEdition = demoMatch.currentEdition;
+                                    const frozenInnings = demoMatch.currentInnings;
+                                    const frozenEndSeq = demoMatch.lastSeq;
+                                    const frozenOvers = demoMatch.snapshot.score.oversDisplay;
+                                    const reqId = ++recapReqIdRef.current;
+                                    const lookbackSince = Math.max(0, frozenEndSeq - 40);
+
+                                    void fetchBallsSince(
+                                      demoMatch.id,
+                                      lookbackSince,
+                                      undefined,
+                                      frozenEndSeq,
+                                    )
+                                      .then((bounded) => {
+                                        if (reqId !== recapReqIdRef.current) {
+                                          return;
+                                        }
+                                        const recap = buildLastLegalBallsRecap(bounded, {
+                                          edition: frozenEdition,
+                                          innings: frozenInnings,
+                                          endSeq: frozenEndSeq,
+                                          maxLegalBalls: 12,
+                                          endingOversDisplay: frozenOvers,
+                                        });
+                                        if (recap) {
+                                          setMissedRecap(recap);
+                                        }
+                                      })
+                                      .catch(() => undefined);
+                                  }}
+                                  disabled={demoMatch.lastSeq === 0}
+                                  className="min-h-[44px] rounded-xl border border-limeAccent/45 bg-limeAccent/10 px-3 py-2 text-xs font-bold text-limeAccent hover:bg-limeAccent/20 disabled:opacity-40"
+                                >
+                                  Last 12 legal balls
+                                </button>
+                              </div>
+
+                              {(historicalOver !== null || isViewingPreviousInnings) && (
+                                <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                                  <span>
+                                    Historical view: Innings {activeTimelineInnings}
+                                    {historicalOver !== null
+                                      ? ` · Over ${historicalOver}`
+                                      : ''}{' '}
+                                    (live play continues in Innings {demoMatch.currentInnings} at{' '}
+                                    {demoMatch.snapshot.score.oversDisplay} ov)
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setHistoricalOver(null);
+                                      setTimelineInnings(null);
+                                    }}
+                                    className="min-h-[44px] shrink-0 rounded-xl bg-limeAccent px-3 py-2 text-xs font-extrabold text-canvas"
+                                  >
+                                    Back to live
+                                  </button>
+                                </div>
+                              )}
+
+                              <LiveFeedPanel
+                                balls={visibleBalls}
+                                lastContiguousSeq={
+                                  streamStore?.lastContiguousSeq ?? demoMatch.lastSeq
+                                }
+                                oversDisplay={demoMatch.snapshot.score.oversDisplay}
+                                highlightedSeq={highlightedSeq}
+                                onClearHighlight={() => {
+                                  setHighlightedSeq(null);
+                                  setHistoricalOver(null);
+                                  setTimelineInnings(null);
+                                }}
+                              />
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
                     {activeTab === 'scorecard' && (
@@ -1369,6 +1520,12 @@ export function App() {
           open={askOpen}
           matchId={demoMatch.id}
           matchTitle={demoMatch.title}
+          battingTeamName={
+            demoMatch.snapshot.battingTeamCode === demoMatch.teams.home.code
+              ? demoMatch.teams.home.name
+              : demoMatch.teams.away.name
+          }
+          isChase={demoMatch.snapshot.target !== null}
           authToken={authToken}
           isOffline={isOffline}
           onClose={() => setAskOpen(false)}

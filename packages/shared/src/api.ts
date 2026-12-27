@@ -60,6 +60,8 @@ export type MatchDetailResponse = z.infer<typeof MatchDetailResponseSchema>;
 
 export const BallsQuerySchema = z.object({
   since: z.coerce.number().int().min(0).default(0),
+  /** Optional inclusive upper bound for deterministic snapshot reads: returns (since, until] ascending. */
+  until: z.coerce.number().int().min(1).optional(),
 });
 export type BallsQuery = z.infer<typeof BallsQuerySchema>;
 

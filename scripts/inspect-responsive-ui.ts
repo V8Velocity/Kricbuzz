@@ -177,10 +177,10 @@ async function main(): Promise<void> {
         await page.getByText('Runs per Over & Wickets').waitFor({ timeout: 5000 });
         await page.screenshot({ path: path.join(outputDir, 'screen-1363-analysis.png') });
 
-        // Return to Live feed, open manual Last 12 balls recap, and confirm zero blank page tail
+        // Return to Live feed, open manual Last 12 legal balls snapshot, and confirm zero blank page tail
         await page.getByRole('tab', { name: 'Live feed' }).click();
-        await page.getByRole('button', { name: 'Last 12 balls recap' }).click();
-        await page.getByText(/Last 12 deliveries/i).waitFor({ timeout: 3000 });
+        await page.getByRole('button', { name: 'Last 12 legal balls' }).click();
+        await page.getByText(/Last 12 legal balls/i).waitFor({ timeout: 3000 });
 
         // Test Ask drawer open + Escape close
         await page.getByRole('button', { name: 'Ask the match' }).click();

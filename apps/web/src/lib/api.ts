@@ -245,10 +245,15 @@ export async function fetchBallsSince(
   matchId: string,
   since: number,
   signal?: AbortSignal,
+  until?: number,
 ): Promise<Delivery[]> {
   const safeSince = Math.max(0, Math.floor(since));
+  const untilParam =
+    until !== undefined && Number.isFinite(until) && until >= 1
+      ? `&until=${Math.floor(until)}`
+      : '';
   const response = await fetch(
-    `/api/matches/${encodeURIComponent(matchId)}/balls?since=${safeSince}`,
+    `/api/matches/${encodeURIComponent(matchId)}/balls?since=${safeSince}${untilParam}`,
     {
       headers: { Accept: 'application/json' },
       signal,

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, lt } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lt, lte } from 'drizzle-orm';
 import { Router } from 'express';
 import {
   AppError,
@@ -217,6 +217,7 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
 
       const query = BallsQuerySchema.parse({
         since: req.query.since,
+        until: req.query.until,
       });
 
       const match = await getMatchById(db, matchId);
@@ -224,10 +225,15 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
         throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
       }
 
+      const conditions = [eq(deliveries.matchId, matchId), gt(deliveries.seq, query.since)];
+      if (query.until !== undefined) {
+        conditions.push(lte(deliveries.seq, query.until));
+      }
+
       const rows = await db
         .select()
         .from(deliveries)
-        .where(and(eq(deliveries.matchId, matchId), gt(deliveries.seq, query.since)))
+        .where(and(...conditions))
         .orderBy(asc(deliveries.seq));
 
       const balls = rows.map((row) => ({

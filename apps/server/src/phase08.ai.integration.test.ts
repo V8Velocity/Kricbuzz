@@ -173,7 +173,7 @@ describe('Phase 08 · Grounded AI commentary worker and Ask the match', () => {
       const winnerQ = await ask(baseUrl, 'India jeetegi kya?');
       expect(winnerQ.source).toBe('refusal');
 
-      // Advance one more ball and verify earlier answer stays frozen
+      // Advance one more ball and verify earlier answer stays frozen + verify /balls?since=1&until=3 boundary semantics
       await advanceMatchDelivery(testDb.handle.db, {
         matchId: DEMO_MATCH_ID,
         intervalMs: 2400,
@@ -181,6 +181,11 @@ describe('Phase 08 · Grounded AI commentary worker and Ask the match', () => {
         overrideOutcome: { runsBat: 0, runsExtra: 0, extraType: 'none', isWicket: false },
       });
       expect(frozenAnswer).toBe('India ko 96 balls mein 165 runs chahiye.');
+
+      const boundedRes = await fetch(`${baseUrl}/api/matches/demo/balls?since=1&until=3`);
+      expect(boundedRes.status).toBe(200);
+      const boundedJson = (await boundedRes.json()) as { balls: Array<{ seq: number }> };
+      expect(boundedJson.balls.map((b) => b.seq)).toEqual([2, 3]);
 
       // Completed match state
       await testDb.handle.pool.query(

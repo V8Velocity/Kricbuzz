@@ -365,3 +365,38 @@ npm run dev
   - Pushing these local fixes to GitHub so Render redeploys `https://krikbuzz-live-uflj.onrender.com`.
   - Render Free tier spins down on inactivity (~50s cold wake-up); for judging without wake-up delay, upgrade the Render Web Service to an always-on instance or ping `/api/health` on a schedule.
   - Authorized hosted 50-client load test (`BASE_URL=... npm run load:test`) and live Gemini/Groq provider smoke test (`LLM_PROVIDER`, `LLM_API_KEY`).
+
+---
+
+## Second-Review Retest Fixes (Issues 1–4) — COMPLETE (Local Verified; Deployed Site Unchanged)
+
+**Completed**: 2026-12-28  
+**Scope**: Addressed all four issues from `Krikbuzz-Retest.md` with controlled-fixture regression tests and minimal targeted fixes, preserving scoreboard, feed containment, legal-ball rate math, native WS protocol, and visual identity.
+
+### Root Causes & Targeted Fixes
+
+1. **Deterministic "Last 12 legal balls" manual recap**:
+   - **Cause**: Clicking manual recap previously called `GET /api/matches/:id/balls?since=lastSeq-12` with no upper `until` bound and counted raw deliveries; additional balls committing mid-flight pushed the result to 14 deliveries.
+   - **Fix**: Added optional inclusive upper bound `until` (`(since, until]`) to `BallsQuerySchema` and `GET /api/matches/:id/balls` (`docs/API.md`), added pure `buildLastLegalBallsRecap()` in `apps/web/src/lib/recap.ts` freezing `(edition, innings, endSeq, endingOversDisplay)` at click time and walking back up to 12 legal balls while retaining extras and counting their runs, and labeled the snapshot with its ending over (`Snapshot through X.Y overs`). Separate `"While you were away"` recap remains strictly bound to genuine missed intervals.
+   - **Verified**: `apps/web/src/lib/recap.test.ts` covers `12 legal + 1 wide` (`13` deliveries / `12` legal), `12 legal + 2 no-balls` (`14` deliveries / `12` legal), `5 legal available` (`5` legal actual count), and `2 newer legal balls` arriving mid-flight (strictly frozen at `endSeq`); `phase08.ai.integration.test.ts` verifies `/balls?since=1&until=3` returns `[2, 3]`.
+2. **Batting & defending side awareness in Ask + starter suggestions**:
+   - **Cause**: `AskDrawer` hardcoded `"India ko jeetne ke liye kitne runs chahiye?"` even while Australia were chasing, and `askService` silently switched teams without explaining roles when the defending side was named.
+   - **Fix**: Replaced static prompt with `buildAskStarterPrompts({ battingTeamName, isChase })` bound at render time (`apps/web/src/components/AskDrawer.tsx`) and added `detectMentionedTeam` + `formatChaseAnswer` in `apps/server/src/services/askService.ts`.
+   - **Verified**: `apps/server/src/services/askService.test.ts` & `apps/web/src/components/AskDrawer.test.ts` verify `"India 215 defend kar rahi hai. Australia ko 101 balls mein 196 runs chahiye."` at `20/1 (3.1 ov)` chasing `216`, reversed teams, 1st innings, completed match, and unsupported winner refusals.
+3. **Innings-scoped over timeline & previous-innings switch**:
+   - **Cause**: `App.tsx` deduplicated and sorted over numbers across all innings combined, causing Innings 1 overs `20..16` to appear ahead of Innings 2 overs `10, 9`.
+   - **Fix**: Added pure `apps/web/src/lib/timeline.ts` (`selectTimelineOvers`, `filterBallsForTimeline`, `getAvailableTimelineInnings`) scoping strictly by `(edition, innings)` and ordering by latest actual delivery `seq` descending, wired an explicit `Inn 1` / `Inn 2` switcher (loading earlier innings deliveries when needed), and made `Back to live` return to the active innings.
+   - **Verified**: `apps/web/src/lib/timeline.test.ts` verifies `[11, 10, 9, 8, 7, 6]` at Innings 2 `10.4` overs and isolates Over 7 per innings.
+4. **Unified single-snapshot chart accessible summary**:
+   - **Cause**: `AnalysisPanel` mixed `scorecard` (`activeInnings.runs` + completed overs) with `match.snapshot.thisOver`, letting `aria-label` announce `57/3` while plotted bars showed `54/3` during a lagging scorecard refresh.
+   - **Fix**: Added `buildAnalysisViewModel()` in `apps/web/src/components/AnalysisPanel.tsx` deriving partial-over remainders, plotted bars, table, phase totals, and `aria-label`/`<desc>` from ONE single `activeInnings` snapshot, disclosing `(<overs> ov · updating…)` when `scorecard.lastSeq < match.lastSeq`, plus request-nonce ordering in `App.tsx`.
+   - **Verified**: `apps/web/src/components/AnalysisPanel.test.ts` reproduces `scorecard` at `7.0` (`54/3`) vs live match at `7.1` (`57/3`) and verifies all chart figures and `chartSummaryText` strictly agree on `54/3` at `7.0 overs` with `isLagging: true`.
+
+### Checks Actually Run (Local)
+
+- `npm run format:check`, `npm run lint`, `npm run build`, `npm run typecheck`: **PASS** (0 errors, 0 warnings)
+- `npm run test:unit`: **PASS** — `9` files, **`25/25`** tests (`@krikbuzz/shared` `8/8`, `@krikbuzz/web` `17/17`)
+- `npm run test:server`: **PASS** — `11` files, **`50/50`** tests (full Phase 01–10 contract + integration suite + `askService.test.ts`)
+- `npm run verify:ui`: **PASS** — `blankTailPx: 0`, `overflowPx: 0`, `headerOverlapPx: 0`, `statusText: "Live"`, `Last 12 legal balls` verified across `1363×936`, `768×1024`, `390×844`, `360×800`
+- `npm run verify:blackbox`: **PASS** — `11/11` independent contract endpoint + `/ws` checks
+- **Not run / unchanged**: Deployed site (`https://krikbuzz-live-uflj.onrender.com`) was **not** updated or load-tested; push/deploy awaits user authorization.

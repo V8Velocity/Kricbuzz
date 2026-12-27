@@ -12,19 +12,22 @@ export function WhatDidIMissCard({
   onSelectSeq: (seq: number) => void;
 }) {
   const isManual = recap.mode === 'manual_last_12';
+  const legalLabel = `${recap.totalLegalBalls} legal ${recap.totalLegalBalls === 1 ? 'ball' : 'balls'}`;
   const headline = isManual
-    ? `Last ${recap.totalDeliveries} ${recap.totalDeliveries === 1 ? 'delivery' : 'deliveries'} · ${recap.totalRuns} ${recap.totalRuns === 1 ? 'run' : 'runs'} · ${recap.totalWickets} ${recap.totalWickets === 1 ? 'wicket' : 'wickets'}`
+    ? `Last ${legalLabel} (${recap.totalDeliveries} ${recap.totalDeliveries === 1 ? 'delivery' : 'deliveries'}) · ${recap.totalRuns} ${recap.totalRuns === 1 ? 'run' : 'runs'} · ${recap.totalWickets} ${recap.totalWickets === 1 ? 'wicket' : 'wickets'}`
     : `While you were away: ${recap.totalDeliveries} ${recap.totalDeliveries === 1 ? 'delivery' : 'deliveries'} (${recap.totalLegalBalls} legal) · ${recap.totalRuns} ${recap.totalRuns === 1 ? 'run' : 'runs'} · ${recap.totalWickets} ${recap.totalWickets === 1 ? 'wicket' : 'wickets'}`;
 
   return (
     <section
-      aria-label={isManual ? 'Recent deliveries recap' : 'What did I miss recap'}
+      aria-label={isManual ? 'Recent legal balls recap' : 'What did I miss recap'}
       className="rounded-2xl border border-limeAccent/45 bg-panel p-4 shadow-lg"
     >
       <div className="flex items-start justify-between gap-2">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-limeAccent">
-            {isManual ? 'Recent over recap' : 'What did I miss?'}
+            {isManual
+              ? `Snapshot through ${recap.endingOversDisplay ?? 'current'} overs`
+              : 'What did I miss?'}
           </p>
           <p className="mt-1 font-display text-2xl font-extrabold tracking-wide text-white tabular-nums">
             {headline}

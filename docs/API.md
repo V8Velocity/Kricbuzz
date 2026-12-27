@@ -354,17 +354,17 @@ Security guarantees:
 
 #### Enforced Permission Matrix (Live in Phase 02)
 
-| Method & Path                            | Access                   | Notes                                                                                                   |
-| ---------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `GET /api/health`, `/api/matches`, `:id` | Public                   | Live public reads                                                                                       |
-| `GET /api/matches/:id/scorecard`         | Public                   | Full edition innings scorecard (batting, bowling, extras, fall of wickets, per-over totals)             |
-| `GET /api/matches/:id/balls?since=<seq>` | Public                   | Ascending `deliveries` where `seq > since` across all innings and editions (live in Phase 03)           |
-| `GET /api/matches/:id/leaderboard`       | Public                   | Settled edition standings, never exposes emails (settlement arrives in Phase 06)                        |
-| `GET /api/matches/:id/chat`              | Public                   | Recent approved messages, never exposes emails (cursor pagination & moderation arrive in Phase 07)      |
-| `POST /api/matches/:id/predictions`      | `fan` or `admin` Bearer  | Validates open server `nextPrediction` & edition; `401` anonymous (match-lock & settlement in Phase 06) |
-| `POST /api/matches/:id/chat`             | `fan` or `admin` Bearer  | `401` anonymous (5-in-10s sliding window + AI moderation + WS broadcast arrive in Phase 07)             |
-| `POST /api/matches/:id/simulate`         | `admin` Bearer only      | `401` anonymous, `403` fan, `200` admin — shares the locked serialized write path with SimulatorWorker  |
-| `POST /api/matches/:id/ask`              | Public (quota-protected) | No auth wall; sliding-window quota per user/IP (`429` + `Retry-After`); full LLM intent router Phase 08 |
+| Method & Path                                          | Access                   | Notes                                                                                                                                  |
+| ------------------------------------------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`, `/api/matches`, `:id`               | Public                   | Live public reads                                                                                                                      |
+| `GET /api/matches/:id/scorecard`                       | Public                   | Full edition innings scorecard (batting, bowling, extras, fall of wickets, per-over totals)                                            |
+| `GET /api/matches/:id/balls?since=<seq>[&until=<seq>]` | Public                   | Ascending `deliveries` where `seq > since` (half-open `(since, until]` when optional `until` is given) across all innings and editions |
+| `GET /api/matches/:id/leaderboard`                     | Public                   | Settled edition standings, never exposes emails (settlement arrives in Phase 06)                                                       |
+| `GET /api/matches/:id/chat`                            | Public                   | Recent approved messages, never exposes emails (cursor pagination & moderation arrive in Phase 07)                                     |
+| `POST /api/matches/:id/predictions`                    | `fan` or `admin` Bearer  | Validates open server `nextPrediction` & edition; `401` anonymous (match-lock & settlement in Phase 06)                                |
+| `POST /api/matches/:id/chat`                           | `fan` or `admin` Bearer  | `401` anonymous (5-in-10s sliding window + AI moderation + WS broadcast arrive in Phase 07)                                            |
+| `POST /api/matches/:id/simulate`                       | `admin` Bearer only      | `401` anonymous, `403` fan, `200` admin — shares the locked serialized write path with SimulatorWorker                                 |
+| `POST /api/matches/:id/ask`                            | Public (quota-protected) | No auth wall; sliding-window quota per user/IP (`429` + `Retry-After`); full LLM intent router Phase 08                                |
 
 ---
 
