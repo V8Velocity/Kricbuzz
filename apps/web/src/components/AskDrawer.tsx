@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import type { AskResponse } from '@krikbuzz/shared';
+import type { AskEvidenceRef, AskResponse } from '@krikbuzz/shared';
 import { ApiClientError, askMatch } from '../lib/api';
 
 export interface AskDrawerProps {
@@ -9,12 +9,15 @@ export interface AskDrawerProps {
   authToken: string | null;
   isOffline: boolean;
   onClose: () => void;
+  onSelectEvidence?: (ref: AskEvidenceRef) => void;
 }
 
 const STARTER_PROMPTS = [
-  'What is the current score and run rate?',
-  'Who are the batters at the crease?',
-  'Abhi kitne runs aur overs hue hain?',
+  'Who is the top scorer?',
+  'Abhi score aur run rate kya hai?',
+  'Kitne boundaries aur wickets hue?',
+  'What happened in the last over?',
+  'What is the weather forecast?',
 ];
 
 export function AskDrawer({
@@ -24,11 +27,14 @@ export function AskDrawer({
   authToken,
   isOffline,
   onClose,
+  onSelectEvidence,
 }: AskDrawerProps) {
   const [question, setQuestion] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<Array<{ q: string; res: AskResponse }>>([]);
+  const [history, setHistory] = useState<
+    Array<{ q: string; res: AskResponse; answeredAt: string }>
+  >([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
 
@@ -62,7 +68,8 @@ export function AskDrawer({
     setError(null);
     try {
       const res = await askMatch(matchId, trimmed, authToken);
-      setHistory((prev) => [{ q: trimmed, res }, ...prev]);
+      const answeredAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setHistory((prev) => [{ q: trimmed, res, answeredAt }, ...prev]);
       setQuestion('');
     } catch (err) {
       setError(
@@ -144,8 +151,9 @@ export function AskDrawer({
 
           {history.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 bg-canvas/70 p-5 text-xs text-slate-400">
-              Answers are grounded strictly in persisted match facts. Full allowlisted LLM intent
-              routing and deep evidence navigation activate in Phase 08.
+              Every answer is computed strictly in code from persisted match facts at a consistent
+              sequence number. Tap any evidence chip below an answer to inspect the source ball or
+              scorecard row.
             </div>
           ) : (
             <div className="space-y-3">
@@ -154,9 +162,14 @@ export function AskDrawer({
                   key={`${item.q}-${idx}`}
                   className="rounded-xl border border-slate-800 bg-canvas p-4 text-xs"
                 >
-                  <p className="font-semibold text-limeAccent">Q: {item.q}</p>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="font-semibold text-limeAccent">Q: {item.q}</p>
+                    <span className="shrink-0 text-[10px] tabular-nums text-slate-500">
+                      {item.answeredAt}
+                    </span>
+                  </div>
                   <p className="mt-2 leading-relaxed text-slate-100">{item.res.answer}</p>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
                     {item.res.asOfSeq !== undefined && (
                       <span className="rounded bg-panel px-2 py-0.5 tabular-nums">
                         As of seq #{item.res.asOfSeq}
@@ -164,10 +177,31 @@ export function AskDrawer({
                     )}
                     {item.res.source && (
                       <span className="rounded bg-panel px-2 py-0.5 uppercase tracking-wider">
-                        {item.res.source}
+                        {item.res.source === 'ai_grounded'
+                          ? 'AI Grounded'
+                          : item.res.source === 'refusal'
+                            ? 'Out of Scope'
+                            : 'Verified Deterministic'}
                       </span>
                     )}
                   </div>
+                  {item.res.evidence && item.res.evidence.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {item.res.evidence.map((ev, eIdx) => (
+                        <button
+                          key={`${ev.label}-${eIdx}`}
+                          type="button"
+                          onClick={() => {
+                            onSelectEvidence?.(ev);
+                            onClose();
+                          }}
+                          className="rounded-lg border border-limeAccent/40 bg-limeAccent/10 px-2 py-1 text-[11px] font-semibold text-limeAccent hover:bg-limeAccent/20"
+                        >
+                          ↗ {ev.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </article>
               ))}
             </div>

@@ -32,6 +32,7 @@ import {
   advanceMatchDelivery,
   dispatchCommittedBallEvent,
 } from '../../services/deliveryService.js';
+import { answerMatchQuestion } from '../../services/askService.js';
 import { getMatchById, listMatches } from '../../services/matchService.js';
 import { moderateChatMessage } from '../../services/moderationService.js';
 import {
@@ -530,31 +531,22 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
     },
   );
 
-  // --- Publicly Accessible Quota-Protected Ask Endpoint ---
+  // --- Publicly Accessible Quota-Protected Grounded Ask Endpoint ---
 
   router.post('/matches/:id/ask', optionalAuth, askQuotaLimiter, async (req, res, next) => {
     try {
       const matchId = readMatchId(req.params.id);
-
-      AskRequestSchema.parse(req.body);
+      const body = AskRequestSchema.parse(req.body);
       const match = await getMatchById(db, matchId);
       if (!match) {
         throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
       }
 
-      const snap = match.snapshot;
-      const answer = `${match.title} (Edition ${match.currentEdition}, as of seq ${match.lastSeq}): ${snap.battingTeamCode} ${snap.score.runs}/${snap.score.wickets} in ${snap.score.oversDisplay} overs (CRR ${snap.crr.toFixed(2)}). Full grounded Q&A intent routing activates in Phase 08.`;
-
-      const payload = AskResponseSchema.parse({
-        answer,
-        asOfSeq: match.lastSeq,
-        source: 'deterministic',
-        evidence: [
-          {
-            kind: 'match',
-            label: `${match.title} · Edition ${match.currentEdition} · Seq ${match.lastSeq}`,
-          },
-        ],
+      const payload = await answerMatchQuestion({
+        db,
+        match,
+        question: body.question,
+        llm,
       });
       res.status(200).json(payload);
     } catch (err) {

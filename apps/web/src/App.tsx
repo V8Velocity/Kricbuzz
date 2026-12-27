@@ -1150,6 +1150,15 @@ export function App() {
           authToken={authToken}
           isOffline={isOffline}
           onClose={() => setAskOpen(false)}
+          onSelectEvidence={(ev) => {
+            setDesktopSection('match');
+            setMobileSection('match');
+            if (ev.kind === 'scorecard') {
+              setActiveTab('scorecard');
+            } else if (ev.kind === 'ball') {
+              setActiveTab('feed');
+            }
+          }}
         />
       )}
     </div>

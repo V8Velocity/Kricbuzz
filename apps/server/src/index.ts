@@ -1,8 +1,10 @@
 import { loadEnv } from './config/env.js';
 import { createDatabase } from './db/client.js';
 import { createHubApp } from './app.js';
+import { createLlmAdapter } from './lib/llmAdapter.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisHandle } from './lib/redis.js';
+import { CommentaryWorker } from './worker/commentaryWorker.js';
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -13,14 +15,23 @@ async function main(): Promise<void> {
   const redisConnected = await redisHandle.ping();
   logger.info({ redisConnected }, 'Redis health check completed');
 
+  const llm = createLlmAdapter(env);
   const hubApp = createHubApp({
     db: dbHandle.db,
     redis: redisHandle,
     env,
     logger,
+    llm,
   });
 
   await hubApp.ready;
+
+  const commentaryWorker = new CommentaryWorker(dbHandle.db, llm, {
+    publisher: hubApp.publisher,
+    localBroadcast: (matchId, event) => hubApp.wsHub.broadcast(matchId, event),
+    logger,
+  });
+  commentaryWorker.start();
 
   await new Promise<void>((resolve) => {
     hubApp.server.listen(env.PORT, env.HOST, () => {
@@ -45,6 +56,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info({ signal }, 'Shutting down hub gracefully');
     try {
+      commentaryWorker.stop();
       await hubApp.close();
       await redisHandle.close();
       await dbHandle.close();
