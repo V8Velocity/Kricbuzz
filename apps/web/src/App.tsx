@@ -25,12 +25,14 @@ import { MobileBottomNav, type MobileNavDestination } from './components/MobileB
 import { ChatPanel, PredictionPanel } from './components/PredictionAndChat';
 import { ScoreboardHero, StickyMiniScore } from './components/ScoreboardHero';
 import { ScorecardPanel } from './components/ScorecardPanel';
+import { InningsHighlightsCard, WhatDidIMissCard } from './components/WhatDidIMissCard';
 import {
   ApiClientError,
   buildMatchWsUrl,
   fetchBallsSince,
   fetchChatMessages,
   fetchHealth,
+  fetchHighlights,
   fetchLeaderboard,
   fetchMatchById,
   fetchMatches,
@@ -56,6 +58,7 @@ import {
   type PredictionDraft,
   type PredictionDraftEvaluation,
 } from './lib/drafts';
+import { buildMissedRecap, type MissedRecap } from './lib/recap';
 import {
   applyBallToStream,
   applyChatEvent,
@@ -116,6 +119,11 @@ export function App() {
   const wicketAlertsRef = useRef(wicketAlertsEnabled);
   wicketAlertsRef.current = wicketAlertsEnabled;
 
+  // Signature feature: "What did I miss?" recap, historical over scrubber, & persisted highlights
+  const [missedRecap, setMissedRecap] = useState<MissedRecap | null>(null);
+  const [historicalOver, setHistoricalOver] = useState<number | null>(null);
+  const awayFromSeqRef = useRef<number | null>(null);
+
   const cursorRef = useRef<number>(0);
   const hadConnectedOnceRef = useRef<boolean>(false);
   const gapRepairInFlightRef = useRef<boolean>(false);
@@ -162,16 +170,22 @@ export function App() {
         const primary = matchesData.find((m) => m.id === 'demo') ?? matchesData[0];
         if (primary) {
           const recentSince = Math.max(0, primary.lastSeq - INITIAL_RECENT_BALL_WINDOW);
-          const [recentBalls, initialChat, initialLb, initialSc] = await Promise.all([
-            primary.lastSeq > 0
-              ? fetchBallsSince(primary.id, recentSince, controller.signal).catch(() => [])
-              : Promise.resolve([]),
-            fetchChatMessages(primary.id, controller.signal).catch(() => []),
-            fetchLeaderboard(primary.id, controller.signal)
-              .then((r) => r.entries)
-              .catch(() => []),
-            fetchScorecard(primary.id, primary.currentEdition, controller.signal).catch(() => null),
-          ]);
+          const [recentBalls, initialChat, initialLb, initialSc, initialHighlights] =
+            await Promise.all([
+              primary.lastSeq > 0
+                ? fetchBallsSince(primary.id, recentSince, controller.signal).catch(() => [])
+                : Promise.resolve([]),
+              fetchChatMessages(primary.id, controller.signal).catch(() => []),
+              fetchLeaderboard(primary.id, controller.signal)
+                .then((r) => r.entries)
+                .catch(() => []),
+              fetchScorecard(primary.id, primary.currentEdition, controller.signal).catch(
+                () => null,
+              ),
+              fetchHighlights(primary.id, primary.currentEdition, controller.signal).catch(
+                () => [],
+              ),
+            ]);
 
           if (controller.signal.aborted) {
             return;
@@ -183,14 +197,26 @@ export function App() {
 
           cursorRef.current = primary.lastSeq;
           saveStoredMatchCursor(primary.id, primary.lastSeq);
-          setStreamStore(
-            createInitialStreamStore({
-              match: primary,
-              recentBalls,
-              chatMessages: initialChat,
-              leaderboard: initialLb,
-            }),
-          );
+          const initialStore = createInitialStreamStore({
+            match: primary,
+            recentBalls,
+            chatMessages: initialChat,
+            leaderboard: initialLb,
+          });
+          setStreamStore({
+            ...initialStore,
+            summaries: initialHighlights.map((h) => ({
+              type: 'summary' as const,
+              matchId: h.matchId,
+              edition: h.edition,
+              innings: h.innings,
+              language: h.language,
+              items: h.items,
+              source: h.source,
+              asOfSeq: h.asOfSeq,
+              serverTime: h.createdAt,
+            })),
+          });
         }
 
         if (!controller.signal.aborted) {
@@ -371,6 +397,17 @@ export function App() {
     });
     setLastSyncedAt(Date.now());
     setIsStale(false);
+
+    // Build exact "What did I miss?" recap if user missed deliveries while away
+    const awaySeq = awayFromSeqRef.current;
+    if (awaySeq !== null && cursorRef.current > awaySeq) {
+      awayFromSeqRef.current = null;
+      const missedBalls = await fetchBallsSince(matchId, awaySeq).catch(() => []);
+      const recap = buildMissedRecap(missedBalls, awaySeq, 'missed');
+      if (recap) {
+        setMissedRecap(recap);
+      }
+    }
   }, []);
 
   // Native WebSocket lifecycle with exponential backoff + jitter, gap repair & offline handling
@@ -580,12 +617,38 @@ export function App() {
     };
 
     const handleOffline = () => {
+      if (awayFromSeqRef.current === null && cursorRef.current > 0) {
+        awayFromSeqRef.current = cursorRef.current;
+      }
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
         retryTimer = null;
       }
       setConnectionState('offline');
       socket?.close();
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        if (awayFromSeqRef.current === null && cursorRef.current > 0) {
+          awayFromSeqRef.current = cursorRef.current;
+        }
+      } else if (
+        document.visibilityState === 'visible' &&
+        awayFromSeqRef.current !== null &&
+        cursorRef.current > awayFromSeqRef.current
+      ) {
+        const fromSeq = awayFromSeqRef.current;
+        awayFromSeqRef.current = null;
+        void fetchBallsSince(matchId, fromSeq)
+          .then((missed) => {
+            const recap = buildMissedRecap(missed, fromSeq, 'missed');
+            if (recap) {
+              setMissedRecap(recap);
+            }
+          })
+          .catch(() => undefined);
+      }
     };
 
     const handleOnline = () => {
@@ -600,12 +663,14 @@ export function App() {
 
     window.addEventListener('offline', handleOffline);
     window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
     connect();
 
     return () => {
       disposed = true;
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer);
       }
@@ -972,6 +1037,24 @@ export function App() {
                 />
               </div>
 
+              {/* Signature "What did I miss?" dismissible recap card */}
+              {missedRecap && (
+                <WhatDidIMissCard
+                  recap={missedRecap}
+                  onDismiss={() => setMissedRecap(null)}
+                  onSelectSeq={() => {
+                    setDesktopSection('match');
+                    setMobileSection('match');
+                    setActiveTab('feed');
+                  }}
+                />
+              )}
+
+              {/* Grounded 3-item Innings Highlights (English / Hinglish) */}
+              {streamStore && streamStore.summaries.length > 0 && (
+                <InningsHighlightsCard summaries={streamStore.summaries} />
+              )}
+
               {/* Desktop Leaderboard focus OR Match sub-tabs */}
               {desktopSection === 'leaderboard' ? (
                 <div className={mobileSection === 'standings' ? 'block' : 'hidden lg:block'}>
@@ -1024,10 +1107,86 @@ export function App() {
                     aria-labelledby={`tab-${activeTab}`}
                   >
                     {activeTab === 'feed' && (
-                      <LiveFeedPanel
-                        balls={ballFeed}
-                        lastContiguousSeq={streamStore?.lastContiguousSeq ?? demoMatch.lastSeq}
-                      />
+                      <div className="space-y-3">
+                        {/* Scrubbable over timeline + manual "Last 12 balls" recap button for judges */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-canvas/80 px-3 py-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                              Timeline:
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setHistoricalOver(null)}
+                              className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${
+                                historicalOver === null
+                                  ? 'bg-limeAccent text-canvas'
+                                  : 'border border-slate-700 bg-panel text-slate-300'
+                              }`}
+                            >
+                              Live
+                            </button>
+                            {Array.from(
+                              new Set(ballFeed.map((b) => b.over)),
+                            )
+                              .sort((a, b) => b - a)
+                              .slice(0, 6)
+                              .map((ov) => (
+                                <button
+                                  key={ov}
+                                  type="button"
+                                  onClick={() => setHistoricalOver(ov)}
+                                  className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                    historicalOver === ov
+                                      ? 'border border-limeAccent bg-limeAccent/15 text-limeAccent'
+                                      : 'border border-slate-700 bg-panel text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  Ov {ov}
+                                </button>
+                              ))}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const fromSeq = Math.max(0, demoMatch.lastSeq - 12);
+                              const recap = buildMissedRecap(ballFeed, fromSeq, 'manual_last_12');
+                              if (recap) {
+                                setMissedRecap(recap);
+                              }
+                            }}
+                            disabled={ballFeed.length === 0}
+                            className="rounded-lg border border-limeAccent/45 bg-limeAccent/10 px-2.5 py-1 text-[11px] font-bold text-limeAccent hover:bg-limeAccent/20 disabled:opacity-40"
+                          >
+                            Last 12 balls recap
+                          </button>
+                        </div>
+
+                        {historicalOver !== null && (
+                          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                            <span>
+                              Historical view: showing Over {historicalOver} (live socket stays
+                              connected at seq #{streamStore?.lastContiguousSeq ?? demoMatch.lastSeq})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setHistoricalOver(null)}
+                              className="shrink-0 rounded-lg bg-limeAccent px-2.5 py-1 text-[11px] font-extrabold text-canvas"
+                            >
+                              Back to live
+                            </button>
+                          </div>
+                        )}
+
+                        <LiveFeedPanel
+                          balls={
+                            historicalOver !== null
+                              ? ballFeed.filter((b) => b.over === historicalOver)
+                              : ballFeed
+                          }
+                          lastContiguousSeq={streamStore?.lastContiguousSeq ?? demoMatch.lastSeq}
+                        />
+                      </div>
                     )}
                     {activeTab === 'scorecard' && (
                       <ScorecardPanel

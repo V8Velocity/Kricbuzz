@@ -276,6 +276,46 @@ export async function fetchLeaderboard(
   return LeaderboardResponseSchema.parse(json);
 }
 
+export async function fetchHighlights(
+  matchId: string,
+  edition?: number,
+  signal?: AbortSignal,
+): Promise<Array<{
+  matchId: string;
+  edition: number;
+  innings: number;
+  language: 'en' | 'hinglish';
+  items: Array<{ id: string; category: string; text: string; seqRefs: number[] }>;
+  source: 'deterministic' | 'ai';
+  asOfSeq: number;
+  createdAt: string;
+}>> {
+  const query = edition !== undefined ? `?edition=${edition}` : '';
+  const response = await fetch(
+    `/api/matches/${encodeURIComponent(matchId)}/highlights${query}`,
+    {
+      headers: { Accept: 'application/json' },
+      signal,
+    },
+  );
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  const json = (await response.json()) as {
+    highlights: Array<{
+      matchId: string;
+      edition: number;
+      innings: number;
+      language: 'en' | 'hinglish';
+      items: Array<{ id: string; category: string; text: string; seqRefs: number[] }>;
+      source: 'deterministic' | 'ai';
+      asOfSeq: number;
+      createdAt: string;
+    }>;
+  };
+  return json.highlights ?? [];
+}
+
 export async function fetchScorecard(
   matchId: string,
   edition?: number,

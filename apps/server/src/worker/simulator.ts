@@ -11,6 +11,7 @@ import {
   dispatchCommittedBallEvent,
   type DeliveryTransactionHooks,
 } from '../services/deliveryService.js';
+import { generateAndStoreInningsHighlights } from '../services/highlightsService.js';
 import { dispatchLeaderboardUpdate } from '../services/predictionService.js';
 
 export interface SimulatorWorkerOptions {
@@ -115,6 +116,17 @@ export class SimulatorWorker {
         settledOver: result.overSettlement?.over,
         publisher: this.publisher,
       });
+    }
+
+    if (result.inningsCompleted) {
+      void generateAndStoreInningsHighlights({
+        db: this.options.db,
+        matchId: result.matchId,
+        edition: result.inningsCompleted.edition,
+        inningsNumber: result.inningsCompleted.innings,
+        finalSeq: result.inningsCompleted.finalSeq,
+        publisher: this.publisher,
+      }).catch(() => undefined);
     }
 
     this.options.logger.info(

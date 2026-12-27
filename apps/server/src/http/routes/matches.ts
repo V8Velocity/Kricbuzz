@@ -33,6 +33,10 @@ import {
   dispatchCommittedBallEvent,
 } from '../../services/deliveryService.js';
 import { answerMatchQuestion } from '../../services/askService.js';
+import {
+  generateAndStoreInningsHighlights,
+  listEditionHighlights,
+} from '../../services/highlightsService.js';
 import { getMatchById, listMatches } from '../../services/matchService.js';
 import { moderateChatMessage } from '../../services/moderationService.js';
 import {
@@ -180,6 +184,26 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
       });
 
       res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/matches/:id/highlights', async (req, res, next) => {
+    try {
+      const matchId = readMatchId(req.params.id);
+      const match = await getMatchById(db, matchId);
+      if (!match) {
+        throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+      }
+      const rawEdition = req.query.edition;
+      const edition =
+        rawEdition !== undefined && String(rawEdition).trim().length > 0
+          ? Number(rawEdition)
+          : match.currentEdition;
+
+      const items = await listEditionHighlights(db, match.id, edition);
+      res.status(200).json({ matchId: match.id, edition, highlights: items });
     } catch (err) {
       next(err);
     }
@@ -510,6 +534,19 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
             edition: result.edition,
             settledInnings: result.overSettlement?.innings ?? result.inningsCompleted?.innings,
             settledOver: result.overSettlement?.over,
+            publisher,
+            localBroadcast,
+          });
+        }
+
+        if (result.inningsCompleted) {
+          await generateAndStoreInningsHighlights({
+            db,
+            matchId: result.matchId,
+            edition: result.inningsCompleted.edition,
+            inningsNumber: result.inningsCompleted.innings,
+            finalSeq: result.inningsCompleted.finalSeq,
+            llm,
             publisher,
             localBroadcast,
           });
