@@ -5,6 +5,7 @@ import { createLlmAdapter } from './lib/llmAdapter.js';
 import { createLogger } from './lib/logger.js';
 import { createRedisHandle } from './lib/redis.js';
 import { CommentaryWorker } from './worker/commentaryWorker.js';
+import { OutboxReconcilerWorker } from './worker/outboxDispatcher.js';
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -33,6 +34,14 @@ async function main(): Promise<void> {
   });
   commentaryWorker.start();
 
+  const outboxReconciler = new OutboxReconcilerWorker(
+    dbHandle.db,
+    hubApp.wsHub,
+    hubApp.publisher,
+    logger,
+  );
+  outboxReconciler.start();
+
   await new Promise<void>((resolve) => {
     hubApp.server.listen(env.PORT, env.HOST, () => {
       logger.info(
@@ -56,6 +65,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.info({ signal }, 'Shutting down hub gracefully');
     try {
+      outboxReconciler.stop();
       commentaryWorker.stop();
       await hubApp.close();
       await redisHandle.close();

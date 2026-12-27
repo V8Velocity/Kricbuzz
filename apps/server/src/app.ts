@@ -128,7 +128,7 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
   const llm = options.llm ?? createLlmAdapter(env);
 
   // Public & RBAC-enforced match routes — no /v1 prefix and no auth wall for public scores
-  app.use('/api', createHealthRouter(db, redis));
+  app.use('/api', createHealthRouter(db, redis, wsHub));
   app.use(
     '/api',
     createMatchesRouter({
