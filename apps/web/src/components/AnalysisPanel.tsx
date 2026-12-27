@@ -147,6 +147,7 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
     inningsList[inningsList.length - 1]?.inningsNumber ?? match.currentInnings,
   );
   const [showTable, setShowTable] = useState(false);
+  const [hoveredOver, setHoveredOver] = useState<number | null>(null);
 
   useEffect(() => {
     if (inningsList.length > 0 && !inningsList.some((i) => i.inningsNumber === selectedInnings)) {
@@ -155,21 +156,21 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
   }, [inningsList, selectedInnings]);
 
   if (loading && !scorecard) {
-    return <div className="h-56 animate-pulse rounded-xl bg-slate-800/60" aria-busy="true" />;
+    return <div className="h-56 animate-pulse rounded-xl bg-surface-muted" aria-busy="true" />;
   }
 
   if (error) {
     return (
       <div
         role="alert"
-        className="rounded-xl border border-[#E5484D]/50 bg-red-950/30 p-5 text-sm text-red-200"
+        className="rounded-xl border border-wicket/50 bg-wicket-soft p-5 text-sm text-wicket-ink"
       >
         <p className="font-semibold">Unable to load match analysis</p>
-        <p className="mt-1 text-xs text-red-300/90">{error}</p>
+        <p className="mt-1 text-xs opacity-90">{error}</p>
         <button
           type="button"
           onClick={onRetry}
-          className="mt-3 rounded-lg bg-limeAccent px-3 py-1.5 text-xs font-bold text-canvas"
+          className="mt-3 min-h-[44px] rounded-lg bg-accent px-4 py-2 text-xs font-bold text-accent-ink transition hover:bg-accent-hover"
         >
           Retry
         </button>
@@ -182,7 +183,7 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
 
   if (!activeInnings) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-800 bg-canvas/70 p-6 text-center text-xs text-slate-400">
+      <div className="rounded-xl border border-dashed border-edge-strong bg-surface-muted/60 p-6 text-center text-xs text-ink-secondary">
         Analysis activates once deliveries are bowled.
       </div>
     );
@@ -192,6 +193,7 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
   const { points, phases, oversDisplay, isLagging, chartSummaryText, totalRuns, totalWickets } =
     viewModel;
   const maxRuns = Math.max(12, ...points.map((p) => p.runs));
+  const hoveredPoint = hoveredOver !== null ? points.find((p) => p.over === hoveredOver) : null;
 
   // SVG chart geometry (clean 20-over scale)
   const chartWidth = 640;
@@ -208,16 +210,19 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {inningsList.map((inn) => (
             <button
               key={inn.inningsNumber}
               type="button"
-              onClick={() => setSelectedInnings(inn.inningsNumber)}
-              className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              onClick={() => {
+                setSelectedInnings(inn.inningsNumber);
+                setHoveredOver(null);
+              }}
+              className={`min-h-[44px] rounded-lg border px-3 py-1.5 text-xs font-semibold transition active:scale-[0.98] ${
                 inn.inningsNumber === activeInnings.inningsNumber
-                  ? 'border-limeAccent bg-limeAccent/15 text-limeAccent'
-                  : 'border-slate-700 bg-canvas text-slate-300'
+                  ? 'border-accent bg-accent/12 text-accent'
+                  : 'border-edge bg-surface-muted/70 text-ink-secondary hover:border-edge-strong hover:text-ink-primary'
               }`}
             >
               Inn {inn.inningsNumber}: {inn.battingTeamCode}
@@ -229,52 +234,98 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
           type="button"
           onClick={() => setShowTable((prev) => !prev)}
           aria-expanded={showTable}
-          className="rounded-lg border border-slate-700 bg-canvas px-2.5 py-1 text-xs font-semibold text-slate-300 hover:border-slate-500 hover:text-white"
+          className="min-h-[44px] rounded-lg border border-edge bg-surface-muted/70 px-3 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-edge-strong hover:text-ink-primary active:scale-[0.98]"
         >
           {showTable ? 'Hide text table' : 'View text table'}
         </button>
       </div>
 
-      {/* Runs per Over Bar Chart + Wicket markers */}
-      <section className="rounded-xl border border-slate-800 bg-canvas p-4">
+      {/* Runs per Over Bar Chart + Wicket markers + Interactive Tooltip */}
+      <section className="rounded-xl border border-edge bg-surface-muted/55 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-ink-primary">
               Runs per Over &amp; Wickets
             </h3>
-            <span className="text-[11px] tabular-nums text-slate-400">
+            <span className="text-[11px] tabular-nums text-ink-secondary">
               {activeInnings.battingTeamCode} {totalRuns}/{totalWickets} ({oversDisplay} ov)
               {isLagging ? ' · updating…' : ''}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-secondary">
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm bg-limeAccent" /> 11+ runs
+              <span
+                className="h-2.5 w-2.5 rounded-sm"
+                style={{ backgroundColor: 'var(--chart-high)' }}
+              />{' '}
+              11+ runs
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm bg-sky-400" /> 6–10 runs
+              <span
+                className="h-2.5 w-2.5 rounded-sm"
+                style={{ backgroundColor: 'var(--chart-mid)' }}
+              />{' '}
+              6–10 runs
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-2.5 w-2.5 rounded-sm bg-slate-500" /> 0–5 runs
+              <span
+                className="h-2.5 w-2.5 rounded-sm"
+                style={{ backgroundColor: 'var(--chart-low)' }}
+              />{' '}
+              0–5 runs
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rotate-45 bg-[#E5484D]" /> Wicket
+              <span
+                className="inline-block h-2.5 w-2.5 rotate-45"
+                style={{ backgroundColor: 'var(--chart-wicket)' }}
+              />{' '}
+              Wicket
             </span>
           </div>
         </div>
 
+        {/* Theme-aware interactive over tooltip bar (zero layout shift) */}
+        <div
+          aria-live="polite"
+          className="mb-2 flex min-h-[28px] items-center justify-between rounded-lg border border-edge-subtle bg-surface px-3 py-1 text-[11px] tabular-nums"
+        >
+          {hoveredPoint ? (
+            <>
+              <span className="font-semibold text-ink-primary">
+                Over {hoveredPoint.over}
+                {hoveredPoint.isLivePartial ? ' (in progress)' : ''}
+              </span>
+              <span className="text-ink-secondary">
+                <strong className="text-ink-primary">{hoveredPoint.runs}</strong> runs ·{' '}
+                <strong
+                  className={hoveredPoint.wickets > 0 ? 'text-wicket-ink' : 'text-ink-primary'}
+                >
+                  {hoveredPoint.wickets}
+                </strong>{' '}
+                {hoveredPoint.wickets === 1 ? 'wicket' : 'wickets'} · {hoveredPoint.legalBalls}{' '}
+                legal balls
+              </span>
+            </>
+          ) : (
+            <span className="text-ink-muted">
+              Hover or tap any over bar to inspect runs, wickets, and legal balls.
+            </span>
+          )}
+        </div>
+
         {points.length === 0 ? (
-          <p className="py-10 text-center text-xs text-slate-400">
+          <p className="py-10 text-center text-xs text-ink-secondary">
             No deliveries bowled in Innings {activeInnings.inningsNumber} yet. Bars appear live as
             each over progresses.
           </p>
         ) : (
-          <div className="w-full overflow-x-auto">
+          <div className="w-full overflow-x-auto rounded-lg bg-surface p-2">
             <svg
               role="img"
               aria-label={chartSummaryText}
               viewBox={`0 0 ${chartWidth} ${chartHeight}`}
               className="h-auto w-full min-w-[460px]"
+              onMouseLeave={() => setHoveredOver(null)}
             >
               <title>Runs per over and wickets chart</title>
               <desc>{chartSummaryText}</desc>
@@ -289,10 +340,16 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
                       y1={y}
                       x2={chartWidth - padRight}
                       y2={y}
-                      stroke="#1E293B"
+                      stroke="var(--chart-grid)"
                       strokeDasharray="3 3"
                     />
-                    <text x={padLeft - 6} y={y + 4} textAnchor="end" fill="#94A3B8" fontSize="10">
+                    <text
+                      x={padLeft - 6}
+                      y={y + 4}
+                      textAnchor="end"
+                      fill="var(--chart-axis-idle)"
+                      fontSize="10"
+                    >
                       {tick}
                     </text>
                   </g>
@@ -305,21 +362,38 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
                 const point = points.find((p) => p.over === overNum);
                 const xCenter = padLeft + idx * slotWidth + slotWidth / 2;
                 const barX = xCenter - barWidth / 2;
+                const isHovered = hoveredOver === overNum;
 
                 const barHeight = point ? Math.max(3, (point.runs / maxRuns) * plotHeight) : 0;
                 const barY = padTop + plotHeight - barHeight;
                 const fillColor = !point
                   ? 'transparent'
                   : point.runs >= 11
-                    ? '#C5FF45'
+                    ? 'var(--chart-high)'
                     : point.runs >= 6
-                      ? '#38BDF8'
-                      : '#64748B';
+                      ? 'var(--chart-mid)'
+                      : 'var(--chart-low)';
 
                 return (
-                  <g key={overNum}>
+                  <g
+                    key={overNum}
+                    className={point ? 'cursor-pointer' : undefined}
+                    onMouseEnter={() => point && setHoveredOver(overNum)}
+                    onClick={() => point && setHoveredOver(overNum)}
+                  >
                     {point && (
                       <>
+                        {isHovered && (
+                          <rect
+                            x={barX - 3}
+                            y={padTop}
+                            width={barWidth + 6}
+                            height={plotHeight}
+                            rx={4}
+                            fill="var(--chart-grid)"
+                            fillOpacity={0.45}
+                          />
+                        )}
                         <rect
                           x={barX}
                           y={barY}
@@ -327,13 +401,13 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
                           height={barHeight}
                           rx={3}
                           fill={fillColor}
-                          fillOpacity={point.isLivePartial ? 0.65 : 0.95}
+                          fillOpacity={point.isLivePartial ? 0.72 : 1}
                         />
                         <text
                           x={xCenter}
                           y={barY - 6}
                           textAnchor="middle"
-                          fill="#E2E8F0"
+                          fill="var(--chart-label)"
                           fontSize="9.5"
                           fontWeight="600"
                         >
@@ -346,7 +420,7 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
                               <polygon
                                 key={wIdx}
                                 points={`${xCenter},${wy - 4} ${xCenter + 4},${wy} ${xCenter},${wy + 4} ${xCenter - 4},${wy}`}
-                                fill="#E5484D"
+                                fill="var(--chart-wicket)"
                               />
                             );
                           })}
@@ -356,8 +430,9 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
                       x={xCenter}
                       y={chartHeight - 8}
                       textAnchor="middle"
-                      fill={point ? '#CBD5E1' : '#475569'}
+                      fill={point ? 'var(--chart-axis-active)' : 'var(--chart-axis-idle)'}
                       fontSize="10"
+                      fontWeight={isHovered ? '700' : '400'}
                     >
                       {overNum}
                     </text>
@@ -372,7 +447,7 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
         <div className={showTable ? 'mt-4 overflow-x-auto' : 'sr-only'}>
           <table className="w-full border-collapse text-left text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-slate-800 text-slate-400">
+              <tr className="border-b border-edge text-ink-secondary">
                 <th scope="col" className="px-2 py-1.5">
                   Over
                 </th>
@@ -387,13 +462,17 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-edge-subtle">
               {points.map((p) => (
                 <tr key={p.over}>
-                  <td className="px-2 py-1.5 text-slate-200">Over {p.over}</td>
-                  <td className="px-2 py-1.5 text-right font-semibold text-white">{p.runs}</td>
-                  <td className="px-2 py-1.5 text-right text-red-300">{p.wickets}</td>
-                  <td className="px-2 py-1.5 text-right text-slate-400">
+                  <td className="px-2 py-1.5 text-ink-primary">Over {p.over}</td>
+                  <td className="px-2 py-1.5 text-right font-semibold text-ink-primary">
+                    {p.runs}
+                  </td>
+                  <td className="px-2 py-1.5 text-right font-medium text-wicket-ink">
+                    {p.wickets}
+                  </td>
+                  <td className="px-2 py-1.5 text-right text-ink-secondary">
                     {p.isLivePartial ? 'In progress' : 'Completed'}
                   </td>
                 </tr>
@@ -406,18 +485,21 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
       {/* Phase Breakdown from real overs */}
       <section aria-label="Phase breakdown" className="grid gap-3 sm:grid-cols-3">
         {phases.map((phase) => (
-          <div key={phase.label} className="rounded-xl border border-slate-800 bg-canvas p-3.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <div
+            key={phase.label}
+            className="rounded-xl border border-edge bg-surface-muted/65 p-3.5"
+          >
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
               {phase.label}
             </p>
             {phase.oversCount === 0 ? (
-              <p className="mt-2 text-xs text-slate-500">Not started</p>
+              <p className="mt-2 text-xs text-ink-muted">Not started</p>
             ) : (
               <div className="mt-2 flex items-baseline justify-between tabular-nums">
-                <span className="font-display text-2xl font-bold text-white">
+                <span className="font-display text-2xl font-bold text-ink-primary">
                   {phase.runs}/{phase.wickets}
                 </span>
-                <span className="text-xs text-slate-400">
+                <span className="text-xs text-ink-secondary">
                   {phase.oversDisplay} ov · RR{' '}
                   {phase.runRate !== null ? phase.runRate.toFixed(2) : '—'}
                 </span>

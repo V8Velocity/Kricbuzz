@@ -8,6 +8,7 @@ import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
 import '@fontsource/inter/700.css';
 import { App } from './App';
+import { ThemeProvider } from './components/ThemeProvider';
 import './index.css';
 
 const rootEl = document.getElementById('root');
@@ -17,7 +18,9 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <App />
+    <ThemeProvider>
+      <App />
+    </ThemeProvider>
   </StrictMode>,
 );
 

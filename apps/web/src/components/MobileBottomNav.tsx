@@ -32,7 +32,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile bottom navigation"
-      className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-800 bg-panel/95 backdrop-blur-md lg:hidden"
+      className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-edge bg-surface/95 shadow-card backdrop-blur-md lg:hidden"
     >
       <div className="grid grid-cols-5">
         {items.map((item) => {
@@ -44,11 +44,11 @@ export function MobileBottomNav({
               onClick={() => onSelect(item.id)}
               aria-current={isActive ? 'page' : undefined}
               className={`relative flex min-h-[56px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-semibold transition ${
-                isActive ? 'text-limeAccent' : 'text-slate-400 hover:text-slate-100'
+                isActive ? 'text-accent' : 'text-ink-secondary hover:text-ink-primary'
               }`}
             >
               {isActive && (
-                <span className="absolute inset-x-3 top-0 h-[2px] rounded-full bg-limeAccent" />
+                <span className="absolute inset-x-3 top-0 h-[2px] rounded-full bg-accent" />
               )}
               <span className="relative inline-flex items-center justify-center">
                 {item.id === 'match' && (
@@ -114,7 +114,7 @@ export function MobileBottomNav({
                   </svg>
                 )}
                 {item.badge && (
-                  <span className="absolute -right-4 -top-2 rounded-full bg-limeAccent px-1 text-[9px] font-extrabold leading-tight text-canvas tabular-nums">
+                  <span className="absolute -right-4 -top-2 rounded-full bg-accent px-1 text-[9px] font-extrabold leading-tight text-accent-ink tabular-nums">
                     {item.badge}
                   </span>
                 )}

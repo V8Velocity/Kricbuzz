@@ -2,17 +2,212 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Krikbuzz Live Semantic Theme System
+ * Light Mode: Premium Sports Editorial (#F5F7FA canvas, #FFFFFF primary surface, #087443 emerald accent)
+ * Dark Mode: Night Match Experience (#090D11 canvas, #13191F primary surface, #C5FF45 broadcast lime)
+ */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Core surfaces */
+  --color-canvas: 245 247 250; /* #F5F7FA */
+  --color-surface: 255 255 255; /* #FFFFFF */
+  --color-surface-muted: 238 242 246; /* #EEF2F6 */
+  --color-surface-hover: 226 233 240; /* #E2E9F0 */
+
+  /* Typography */
+  --color-ink-primary: 16 24 40; /* #101828 */
+  --color-ink-secondary: 71 85 105; /* #475569 */
+  --color-ink-muted: 82 96 113; /* #526071 (>= 5.6:1 on #EEF2F6) */
+
+  /* Brand Accent */
+  --color-accent: 8 116 67; /* #087443 */
+  --color-accent-hover: 6 95 54; /* #065F36 */
+  --color-accent-ink: 255 255 255; /* #FFFFFF */
+  --color-accent-soft: 236 253 243; /* #ECFDF3 */
+
+  /* Borders */
+  --color-border: 223 229 235; /* #DFE5EB */
+  --color-border-subtle: 232 237 242; /* #E8EDF2 */
+  --color-border-strong: 203 213 225; /* #CBD5E1 */
+
+  /* Cricket Semantic Indicators */
+  --color-wicket: 180 35 24; /* #B42318 */
+  --color-wicket-soft: 254 242 242; /* #FEF2F2 */
+  --color-wicket-ink: 153 27 27; /* #991B1B */
+
+  --color-boundary: 8 116 67; /* #087443 */
+  --color-boundary-soft: 236 253 243; /* #ECFDF3 */
+  --color-boundary-ink: 6 95 54; /* #065F36 */
+
+  --color-warning: 180 83 9; /* #B45309 */
+  --color-warning-soft: 255 251 235; /* #FFFBEB */
+  --color-warning-ink: 146 64 14; /* #92400E */
+
+  --color-info: 3 105 161; /* #0369A1 */
+  --color-info-soft: 240 249 255; /* #F0F9FF */
+  --color-info-ink: 7 89 133; /* #075985 */
+
+  /* Elevations (subtle editorial shadows, zero glow) */
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --shadow-popover: 0 12px 28px -6px rgba(16, 24, 40, 0.14), 0 4px 10px -4px rgba(16, 24, 40, 0.08);
+  --shadow-hero: 0 10px 26px -12px rgba(16, 24, 40, 0.28), 0 2px 6px -2px rgba(16, 24, 40, 0.12);
+
+  /* Chart SVG Tokens */
+  --chart-high: #087443;
+  --chart-mid: #0284c7;
+  --chart-low: #94a3b8;
+  --chart-wicket: #b42318;
+  --chart-grid: #e2e8f0;
+  --chart-label: #334155;
+  --chart-axis-active: #334155;
+  --chart-axis-idle: #64748b;
+
+  /* Scrollbars */
+  --scrollbar-track: #eef2f6;
+  --scrollbar-thumb: #cbd5e1;
+  --scrollbar-thumb-hover: #94a3b8;
+
+  /* Backdrop */
+  --backdrop-scrim: rgba(15, 23, 42, 0.48);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+  }
+}
+
+[data-theme='dark'],
+.dark {
+  color-scheme: dark;
+
+  /* Core surfaces */
+  --color-canvas: 9 13 17; /* #090D11 */
+  --color-surface: 19 25 31; /* #13191F */
+  --color-surface-muted: 26 34 43; /* #1A222B */
+  --color-surface-hover: 34 44 55; /* #222C37 */
+
+  /* Typography */
+  --color-ink-primary: 248 250 252; /* #F8FAFC */
+  --color-ink-secondary: 167 180 195; /* #A7B4C3 */
+  --color-ink-muted: 141 156 174; /* #8D9CAE (>= 5.4:1 on #1A222B) */
+
+  /* Brand Accent */
+  --color-accent: 197 255 69; /* #C5FF45 */
+  --color-accent-hover: 212 255 112; /* #D4FF70 */
+  --color-accent-ink: 9 13 17; /* #090D11 */
+  --color-accent-soft: 28 38 22; /* subtle dark-olive tint */
+
+  /* Borders */
+  --color-border: 41 51 62; /* #29333E */
+  --color-border-subtle: 31 40 50; /* #1F2832 */
+  --color-border-strong: 62 76 92; /* #3E4C5C */
+
+  /* Cricket Semantic Indicators */
+  --color-wicket: 255 115 115; /* #FF7373 */
+  --color-wicket-soft: 56 22 26; /* deep crimson tint */
+  --color-wicket-ink: 254 202 202; /* #FECACA */
+
+  --color-boundary: 197 255 69; /* #C5FF45 */
+  --color-boundary-soft: 28 38 22;
+  --color-boundary-ink: 197 255 69; /* #C5FF45 */
+
+  --color-warning: 251 191 36; /* #FBBF24 */
+  --color-warning-soft: 49 36 16;
+  --color-warning-ink: 253 230 138; /* #FDE68A */
+
+  --color-info: 56 189 248; /* #38BDF8 */
+  --color-info-soft: 16 39 54;
+  --color-info-ink: 125 211 252; /* #7DD3FC */
+
+  /* Elevations */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 20px 40px -12px rgba(0, 0, 0, 0.72);
+  --shadow-hero: 0 16px 32px -12px rgba(0, 0, 0, 0.58);
+
+  /* Chart SVG Tokens */
+  --chart-high: #c5ff45;
+  --chart-mid: #38bdf8;
+  --chart-low: #64748b;
+  --chart-wicket: #ff7373;
+  --chart-grid: #24303d;
+  --chart-label: #e2e8f0;
+  --chart-axis-active: #cbd5e1;
+  --chart-axis-idle: #64748b;
+
+  /* Scrollbars */
+  --scrollbar-track: #0f151b;
+  --scrollbar-thumb: #2d3845;
+  --scrollbar-thumb-hover: #475569;
+
+  /* Backdrop */
+  --backdrop-scrim: rgba(9, 13, 17, 0.8);
+}
+
 @layer base {
   html,
   body {
-    background-color: #090d11;
-    color: #f1f5f9;
+    background-color: rgb(var(--color-canvas));
+    color: rgb(var(--color-ink-primary));
     overflow-x: clip;
   }
 
+  ::selection {
+    background-color: rgb(var(--color-accent));
+    color: rgb(var(--color-accent-ink));
+  }
+
   :focus-visible {
-    outline: 2px solid #c5ff45;
+    outline: 2px solid rgb(var(--color-accent));
     outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid var(--scrollbar-track);
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+}
+
+/* Smooth 200ms theme switching transitions enabled after first paint */
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-ready,
+  html.theme-ready body,
+  html.theme-ready header,
+  html.theme-ready nav,
+  html.theme-ready main,
+  html.theme-ready section,
+  html.theme-ready article,
+  html.theme-ready aside,
+  html.theme-ready button,
+  html.theme-ready input,
+  html.theme-ready table,
+  html.theme-ready th,
+  html.theme-ready td {
+    transition-property: background-color, border-color, color, fill, stroke, box-shadow;
+    transition-duration: 200ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
   }
 }
 
@@ -45,9 +240,25 @@
   animation: scorePulse 750ms ease-out 1;
 }
 
+@keyframes menuEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-menu-enter {
+  animation: menuEnter 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-score-pulse,
-  .animate-pulse {
+  .animate-pulse,
+  .animate-menu-enter {
     animation: none !important;
   }
   * {

@@ -44,9 +44,9 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
   if (loading && !scorecard) {
     return (
       <div className="space-y-3" aria-busy="true">
-        <div className="h-9 w-48 animate-pulse rounded-lg bg-slate-800/80" />
-        <div className="h-48 animate-pulse rounded-xl bg-slate-800/60" />
-        <div className="h-36 animate-pulse rounded-xl bg-slate-800/60" />
+        <div className="h-9 w-48 animate-pulse rounded-lg bg-surface-muted" />
+        <div className="h-48 animate-pulse rounded-xl bg-surface-muted" />
+        <div className="h-36 animate-pulse rounded-xl bg-surface-muted" />
       </div>
     );
   }
@@ -55,14 +55,14 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
     return (
       <div
         role="alert"
-        className="rounded-xl border border-[#E5484D]/50 bg-red-950/30 p-5 text-sm text-red-200"
+        className="rounded-xl border border-wicket/50 bg-wicket-soft p-5 text-sm text-wicket-ink"
       >
         <p className="font-semibold">Unable to load full scorecard</p>
-        <p className="mt-1 text-xs text-red-300/90">{error}</p>
+        <p className="mt-1 text-xs opacity-90">{error}</p>
         <button
           type="button"
           onClick={onRetry}
-          className="mt-3 rounded-lg bg-limeAccent px-3 py-1.5 text-xs font-bold text-canvas"
+          className="mt-3 min-h-[44px] rounded-lg bg-accent px-4 py-2 text-xs font-bold text-accent-ink transition hover:bg-accent-hover"
         >
           Retry
         </button>
@@ -72,7 +72,7 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
 
   if (!scorecard || inningsList.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-800 bg-canvas/70 p-6 text-center text-xs text-slate-400">
+      <div className="rounded-xl border border-dashed border-edge-strong bg-surface-muted/60 p-6 text-center text-xs text-ink-secondary">
         No innings data recorded for this edition yet.
       </div>
     );
@@ -103,7 +103,11 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
     <div className="space-y-5">
       {/* Innings selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" aria-label="Innings scorecard switcher" className="flex gap-2">
+        <div
+          role="tablist"
+          aria-label="Innings scorecard switcher"
+          className="flex flex-wrap gap-2"
+        >
           {inningsList.map((inn) => {
             const isSelected = inn.inningsNumber === active.inningsNumber;
             return (
@@ -113,10 +117,10 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => setSelectedInnings(inn.inningsNumber)}
-                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition ${
+                className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition active:scale-[0.98] ${
                   isSelected
-                    ? 'border-limeAccent bg-limeAccent/15 text-limeAccent'
-                    : 'border-slate-700 bg-canvas text-slate-300 hover:border-slate-500'
+                    ? 'border-accent bg-accent/12 text-accent'
+                    : 'border-edge bg-surface-muted/70 text-ink-secondary hover:border-edge-strong hover:text-ink-primary'
                 }`}
               >
                 <TeamFlag code={inn.battingTeamCode} size="sm" />
@@ -127,20 +131,20 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
             );
           })}
         </div>
-        <span className="text-[11px] tabular-nums text-slate-400">
+        <span className="text-[11px] tabular-nums text-ink-muted">
           Edition #{scorecard.edition} · As of seq #{scorecard.lastSeq}
         </span>
       </div>
 
       {/* Batting table */}
       <section aria-label={`${battingTeam.name} batting scorecard`}>
-        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-secondary">
           {battingTeam.name} Batting
         </h3>
-        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-canvas">
+        <div className="overflow-x-auto rounded-xl border border-edge bg-surface">
           <table className="w-full min-w-[460px] border-collapse text-left text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-slate-800 bg-panel/70 text-[11px] uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-edge bg-surface-muted text-[11px] uppercase tracking-wider text-ink-secondary">
                 <th scope="col" className="px-3 py-2.5 font-semibold">
                   Batter
                 </th>
@@ -161,20 +165,23 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-edge-subtle">
               {activeBatters.map((row) => {
                 const isOnStrike = active.status === 'live' && row.playerId === active.strikerId;
                 const isNotOutCrease =
                   !row.isOut &&
                   (row.playerId === active.strikerId || row.playerId === active.nonStrikerId);
                 return (
-                  <tr key={row.playerId} className={isOnStrike ? 'bg-limeAccent/[0.05]' : ''}>
+                  <tr
+                    key={row.playerId}
+                    className={isOnStrike ? 'bg-accent/[0.08]' : 'hover:bg-surface-muted/45'}
+                  >
                     <td className="px-3 py-2.5">
-                      <div className="font-semibold text-white">
+                      <div className="font-semibold text-ink-primary">
                         {row.name}
                         {isOnStrike ? ' *' : ''}
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[11px] text-ink-secondary">
                         {row.isOut
                           ? (row.dismissalText ?? 'out')
                           : isNotOutCrease
@@ -182,35 +189,37 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
                             : 'did not bat'}
                       </div>
                     </td>
-                    <td className="px-2 py-2.5 text-right font-bold text-white">{row.runs}</td>
-                    <td className="px-2 py-2.5 text-right text-slate-300">{row.balls}</td>
-                    <td className="px-2 py-2.5 text-right text-slate-300">{row.fours}</td>
-                    <td className="px-2 py-2.5 text-right text-slate-300">{row.sixes}</td>
-                    <td className="px-3 py-2.5 text-right text-slate-300">
+                    <td className="px-2 py-2.5 text-right font-bold text-ink-primary">
+                      {row.runs}
+                    </td>
+                    <td className="px-2 py-2.5 text-right text-ink-secondary">{row.balls}</td>
+                    <td className="px-2 py-2.5 text-right text-ink-secondary">{row.fours}</td>
+                    <td className="px-2 py-2.5 text-right text-ink-secondary">{row.sixes}</td>
+                    <td className="px-3 py-2.5 text-right text-ink-secondary">
                       {formatStrikeRate(row.runs, row.balls)}
                     </td>
                   </tr>
                 );
               })}
             </tbody>
-            <tfoot className="border-t border-slate-700 bg-panel/60 text-xs">
+            <tfoot className="border-t border-edge-strong bg-surface-muted/75 text-xs">
               <tr>
-                <td className="px-3 py-2 text-slate-300">
+                <td className="px-3 py-2 text-ink-secondary">
                   Extras{' '}
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-ink-muted">
                     (w {active.extras.wide}, nb {active.extras.noBall}, b {active.extras.bye}, lb{' '}
                     {active.extras.legBye})
                   </span>
                 </td>
-                <td colSpan={5} className="px-3 py-2 text-right font-bold text-slate-200">
+                <td colSpan={5} className="px-3 py-2 text-right font-bold text-ink-primary">
                   {active.extras.total}
                 </td>
               </tr>
-              <tr className="border-t border-slate-800">
-                <td className="px-3 py-2.5 font-bold text-white">Total</td>
-                <td colSpan={5} className="px-3 py-2.5 text-right font-bold text-white">
+              <tr className="border-t border-edge">
+                <td className="px-3 py-2.5 font-bold text-ink-primary">Total</td>
+                <td colSpan={5} className="px-3 py-2.5 text-right font-bold text-ink-primary">
                   {active.runs}/{active.wickets}{' '}
-                  <span className="font-normal text-slate-400">({active.oversDisplay} ov)</span>
+                  <span className="font-normal text-ink-secondary">({active.oversDisplay} ov)</span>
                 </td>
               </tr>
             </tfoot>
@@ -218,22 +227,22 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
         </div>
 
         {didNotBat.length > 0 && (
-          <p className="mt-2 text-xs text-slate-400">
-            <span className="font-semibold text-slate-300">Yet to bat: </span>
+          <p className="mt-2 text-xs text-ink-secondary">
+            <span className="font-semibold text-ink-primary">Yet to bat: </span>
             {didNotBat.map((p) => p.name).join(', ')}
           </p>
         )}
 
         {active.fallOfWickets.length > 0 && (
-          <div className="mt-3 rounded-xl border border-slate-800 bg-canvas/80 p-3">
-            <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="mt-3 rounded-xl border border-edge bg-surface-muted/65 p-3">
+            <h4 className="text-[11px] font-bold uppercase tracking-wider text-ink-secondary">
               Fall of Wickets
             </h4>
             <div className="mt-2 flex flex-wrap gap-1.5 text-xs tabular-nums">
               {active.fallOfWickets.map((fow) => (
                 <span
                   key={fow.seq}
-                  className="rounded-lg border border-[#E5484D]/35 bg-[#E5484D]/10 px-2 py-1 text-red-100"
+                  className="rounded-lg border border-wicket/40 bg-wicket-soft px-2 py-1 text-wicket-ink"
                 >
                   <strong>
                     {fow.runs}-{fow.wicketNumber}
@@ -248,11 +257,13 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
 
       {/* Bowling table */}
       <section aria-label="Bowling scorecard">
-        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-300">Bowling</h3>
-        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-canvas">
+        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-secondary">
+          Bowling
+        </h3>
+        <div className="overflow-x-auto rounded-xl border border-edge bg-surface">
           <table className="w-full min-w-[440px] border-collapse text-left text-xs tabular-nums">
             <thead>
-              <tr className="border-b border-slate-800 bg-panel/70 text-[11px] uppercase tracking-wider text-slate-400">
+              <tr className="border-b border-edge bg-surface-muted text-[11px] uppercase tracking-wider text-ink-secondary">
                 <th scope="col" className="px-3 py-2.5 font-semibold">
                   Bowler
                 </th>
@@ -276,27 +287,30 @@ export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: Sc
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-edge-subtle">
               {activeBowlers.map((row) => {
                 const isCurrent = active.status === 'live' && row.playerId === active.bowlerId;
                 return (
-                  <tr key={row.playerId} className={isCurrent ? 'bg-limeAccent/[0.05]' : ''}>
-                    <td className="px-3 py-2.5 font-semibold text-white">
+                  <tr
+                    key={row.playerId}
+                    className={isCurrent ? 'bg-accent/[0.08]' : 'hover:bg-surface-muted/45'}
+                  >
+                    <td className="px-3 py-2.5 font-semibold text-ink-primary">
                       {row.name}
                       {isCurrent ? ' *' : ''}
                     </td>
-                    <td className="px-2 py-2.5 text-right text-slate-300">
+                    <td className="px-2 py-2.5 text-right text-ink-secondary">
                       {formatCompletedOvers(row.legalBalls)}
                     </td>
-                    <td className="px-2 py-2.5 text-right text-slate-300">{row.maidens}</td>
-                    <td className="px-2 py-2.5 text-right text-slate-300">{row.runsConceded}</td>
-                    <td className="px-2 py-2.5 text-right font-bold text-limeAccent">
-                      {row.wickets}
+                    <td className="px-2 py-2.5 text-right text-ink-secondary">{row.maidens}</td>
+                    <td className="px-2 py-2.5 text-right text-ink-secondary">
+                      {row.runsConceded}
                     </td>
-                    <td className="px-2 py-2.5 text-right text-slate-300">
+                    <td className="px-2 py-2.5 text-right font-bold text-accent">{row.wickets}</td>
+                    <td className="px-2 py-2.5 text-right text-ink-secondary">
                       {formatEconomy(row.runsConceded, row.legalBalls)}
                     </td>
-                    <td className="px-3 py-2.5 text-right text-slate-400">
+                    <td className="px-3 py-2.5 text-right text-ink-muted">
                       {row.wides}/{row.noBalls}
                     </td>
                   </tr>

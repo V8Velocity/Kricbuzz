@@ -124,11 +124,11 @@ export function LiveFeedPanel({
   return (
     <div className="relative">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs font-medium text-slate-400">
+        <p className="text-xs font-medium text-ink-secondary">
           {oversDisplay ? (
             <>
               Ball-by-ball commentary · Updated at{' '}
-              <span className="font-semibold tabular-nums text-slate-200">
+              <span className="font-semibold tabular-nums text-ink-primary">
                 {oversDisplay} overs
               </span>
             </>
@@ -142,7 +142,7 @@ export function LiveFeedPanel({
             <button
               type="button"
               onClick={jumpToLive}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-limeAccent/60 bg-limeAccent/15 px-3 py-1 text-xs font-bold text-limeAccent hover:bg-limeAccent/25"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-accent/55 bg-accent/12 px-3.5 py-1 text-xs font-bold text-accent transition hover:bg-accent/20 active:scale-95"
             >
               Back to live
             </button>
@@ -151,7 +151,7 @@ export function LiveFeedPanel({
             <button
               type="button"
               onClick={jumpToLive}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-limeAccent px-3 py-1 text-xs font-extrabold text-canvas shadow-md transition hover:brightness-105"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-accent px-3.5 py-1 text-xs font-extrabold text-accent-ink shadow-card transition hover:bg-accent-hover active:scale-95"
             >
               <span aria-hidden="true">↑</span>
               <span>Jump to live{unseenCount > 0 ? ` (${unseenCount} new)` : ''}</span>
@@ -161,9 +161,9 @@ export function LiveFeedPanel({
       </div>
 
       {balls.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-800 bg-canvas/70 p-6 text-center">
-          <p className="text-sm font-semibold text-slate-200">Awaiting first delivery</p>
-          <p className="mt-1 text-xs text-slate-400">
+        <div className="rounded-xl border border-dashed border-edge-strong bg-surface-muted/60 p-6 text-center">
+          <p className="text-sm font-semibold text-ink-primary">Awaiting first delivery</p>
+          <p className="mt-1 text-xs text-ink-secondary">
             Deliveries will appear here live as soon as play begins.
           </p>
         </div>
@@ -173,23 +173,23 @@ export function LiveFeedPanel({
           ref={scrollRef}
           onScroll={handleScroll}
           aria-label="Live ball-by-ball commentary feed"
-          className="relative max-h-[540px] space-y-3 overflow-y-auto rounded-xl border border-slate-800/80 bg-canvas/60 p-2.5 pr-2"
+          className="relative max-h-[540px] space-y-3 overflow-y-auto rounded-xl border border-edge bg-surface-muted/55 p-2.5 pr-2"
         >
           {overGroups.map((group) => (
             <section
               key={group.key}
               aria-label={`Innings ${group.innings}, Over ${group.over}`}
-              className="overflow-hidden rounded-xl border border-slate-800/90 bg-canvas/90"
+              className="overflow-hidden rounded-xl border border-edge bg-surface shadow-card"
             >
-              <header className="flex items-center justify-between border-b border-slate-800/80 bg-panel/70 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              <header className="flex items-center justify-between border-b border-edge-subtle bg-surface-muted/80 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-secondary">
                 <span>
                   Over {group.over} · Innings {group.innings}
                 </span>
-                <span className="tabular-nums text-slate-500">
+                <span className="tabular-nums text-ink-muted">
                   {group.items.length} {group.items.length === 1 ? 'delivery' : 'deliveries'}
                 </span>
               </header>
-              <div className="divide-y divide-slate-800/70">
+              <div className="divide-y divide-edge-subtle">
                 {group.items.map((ball) => {
                   const isHighlighted = highlightedSeq === ball.seq;
                   return (
@@ -199,8 +199,8 @@ export function LiveFeedPanel({
                       tabIndex={isHighlighted ? -1 : undefined}
                       className={`relative flex items-start gap-3 px-3 py-2.5 outline-none transition ${
                         isHighlighted
-                          ? 'bg-limeAccent/15 ring-2 ring-inset ring-limeAccent'
-                          : 'hover:bg-panel/40'
+                          ? 'bg-accent/12 ring-2 ring-inset ring-accent'
+                          : 'hover:bg-surface-muted/55'
                       }`}
                     >
                       <div className="pt-0.5">
@@ -212,17 +212,17 @@ export function LiveFeedPanel({
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-slate-400">
-                          <span className="font-semibold text-slate-300">
+                        <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-ink-muted">
+                          <span className="font-semibold text-ink-secondary">
                             {formatDeliveryLabel(ball)}
                           </span>
                           {ball.commentarySource === 'ai' && (
-                            <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                            <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary">
                               AI commentary
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-xs leading-relaxed text-slate-100 sm:text-sm">
+                        <p className="mt-0.5 text-xs leading-relaxed text-ink-primary sm:text-sm">
                           {ball.commentaryText}
                         </p>
                       </div>
@@ -236,11 +236,11 @@ export function LiveFeedPanel({
       )}
 
       {/* Optional diagnostic disclosure — keeps raw sequence numbers available without cluttering fan copy */}
-      <details className="mt-2.5 text-[11px] text-slate-500">
-        <summary className="cursor-pointer select-none hover:text-slate-300">
+      <details className="mt-2.5 text-[11px] text-ink-muted">
+        <summary className="cursor-pointer select-none hover:text-ink-primary">
           Technical stream details
         </summary>
-        <p className="mt-1 tabular-nums text-slate-400">
+        <p className="mt-1 tabular-nums text-ink-secondary">
           Latest contiguous sequence: #{lastContiguousSeq} · Loaded rows: {balls.length}
         </p>
       </details>

@@ -9,6 +9,10 @@ export interface ScoreboardHeroProps {
   onQuickPredictMobile?: () => void;
 }
 
+/**
+ * Signature photographic stadium scoreboard — intentionally dark in BOTH Light and Dark themes
+ * to anchor Krikbuzz Live's broadcast brand identity with high-contrast scrims behind player stats.
+ */
 export function ScoreboardHero({
   match,
   heroRef,
@@ -39,20 +43,20 @@ export function ScoreboardHero({
     <article
       ref={heroRef}
       aria-label={`${match.title} live scoreboard`}
-      className="relative overflow-hidden rounded-2xl border border-slate-800/90 bg-panel shadow-xl"
+      className="relative overflow-hidden rounded-2xl border border-[#1E293B] bg-[#0B1016] text-[#F8FAFC] shadow-hero dark:border-[#29333E]"
     >
-      {/* Original night-stadium photography with guaranteed dark broadcast gradient */}
+      {/* Original night-stadium photography with guaranteed dark broadcast scrim */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0">
         <img
           src="/images/stadium-hero.jpg"
           alt=""
-          className="h-full w-full object-cover object-center opacity-55"
+          className="h-full w-full object-cover object-center opacity-50"
         />
         <div
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(155deg, rgba(9,13,17,0.92) 0%, rgba(9,13,17,0.72) 45%, rgba(9,13,17,0.96) 100%)',
+              'linear-gradient(155deg, rgba(9,13,17,0.93) 0%, rgba(9,13,17,0.75) 42%, rgba(9,13,17,0.97) 100%)',
           }}
         />
       </div>
@@ -127,15 +131,15 @@ export function ScoreboardHero({
               </div>
               <div className="mt-1 flex items-center gap-2 text-xs font-semibold text-slate-300 sm:justify-end">
                 <span>({snapshot.score.oversDisplay} ov)</span>
-                <span className="text-slate-600">·</span>
+                <span className="text-slate-500">·</span>
                 <span>Inn {match.currentInnings}</span>
               </div>
             </div>
 
             {/* Instant 3-second Last Ball indicator */}
             {snapshot.lastDeliveryOutcome && (
-              <div className="flex items-center gap-2 rounded-xl border border-slate-700/80 bg-canvas/85 px-2.5 py-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#090D11]/90 px-2.5 py-1.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
                   Last ball
                 </span>
                 <DeliveryChip
@@ -147,6 +151,7 @@ export function ScoreboardHero({
                   }
                   legalBall={lastChip?.legalBall ?? true}
                   size="sm"
+                  surface="dark"
                 />
               </div>
             )}
@@ -154,37 +159,37 @@ export function ScoreboardHero({
         </div>
 
         {/* Rate & Target Strip */}
-        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-white/10 py-2.5 text-xs tabular-nums">
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-y border-white/12 py-2.5 text-xs tabular-nums">
           <div className="flex items-center gap-1.5">
-            <span className="uppercase tracking-wider text-slate-400">CRR</span>
+            <span className="uppercase tracking-wider text-slate-300">CRR</span>
             <span className="font-bold text-white">{snapshot.crr.toFixed(2)}</span>
           </div>
           {snapshot.rrr !== null && (
             <div className="flex items-center gap-1.5">
-              <span className="uppercase tracking-wider text-slate-400">RRR</span>
+              <span className="uppercase tracking-wider text-slate-300">RRR</span>
               <span className="font-bold text-limeAccent">{snapshot.rrr.toFixed(2)}</span>
             </div>
           )}
           {snapshot.target !== null && (
             <div className="flex items-center gap-1.5">
-              <span className="uppercase tracking-wider text-slate-400">Target</span>
+              <span className="uppercase tracking-wider text-slate-300">Target</span>
               <span className="font-bold text-white">{snapshot.target}</span>
             </div>
           )}
           {snapshot.ballsRemaining !== null && (
             <div className="flex items-center gap-1.5">
-              <span className="uppercase tracking-wider text-slate-400">Balls left</span>
-              <span className="font-bold text-slate-200">{snapshot.ballsRemaining}</span>
+              <span className="uppercase tracking-wider text-slate-300">Balls left</span>
+              <span className="font-bold text-slate-100">{snapshot.ballsRemaining}</span>
             </div>
           )}
 
           {/* This Over chips */}
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:justify-end">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
               Over {snapshot.score.currentOver}:
             </span>
             {snapshot.thisOver.length === 0 ? (
-              <span className="text-slate-400">Awaiting ball 1</span>
+              <span className="text-slate-300">Awaiting ball 1</span>
             ) : (
               snapshot.thisOver.map((chip) => (
                 <DeliveryChip
@@ -194,16 +199,17 @@ export function ScoreboardHero({
                   isBoundary={chip.isBoundary}
                   legalBall={chip.legalBall}
                   size="sm"
+                  surface="dark"
                 />
               ))
             )}
           </div>
         </div>
 
-        {/* Current Batters & Bowler Broadcast Footer */}
+        {/* Current Batters & Bowler Broadcast Footer — strengthened dark scrim for crisp legibility */}
         <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2">
-          <div className="rounded-xl border border-white/10 bg-canvas/80 px-3.5 py-2.5 backdrop-blur-sm">
-            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="rounded-xl border border-white/15 bg-[#090D11]/90 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-300">
               <span>Batters</span>
               <span>
                 R (B)<span className="hidden sm:inline"> · 4s/6s · SR</span>
@@ -222,9 +228,9 @@ export function ScoreboardHero({
                       />
                     )}
                   </span>
-                  <span className="shrink-0 text-slate-300">
+                  <span className="shrink-0 text-slate-200">
                     <strong className="text-white">{batter.runs}</strong> ({batter.balls})
-                    <span className="ml-2 hidden text-xs text-slate-400 sm:inline">
+                    <span className="ml-2 hidden text-xs text-slate-300 sm:inline">
                       {batter.fours}/{batter.sixes} · {batter.strikeRate.toFixed(0)}
                     </span>
                   </span>
@@ -233,8 +239,8 @@ export function ScoreboardHero({
             </ul>
           </div>
 
-          <div className="rounded-xl border border-white/10 bg-canvas/80 px-3.5 py-2.5 backdrop-blur-sm">
-            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+          <div className="rounded-xl border border-white/15 bg-[#090D11]/90 px-3.5 py-2.5">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-300">
               <span>Bowler</span>
               <span>
                 W/R (O)<span className="hidden sm:inline"> · ECON</span>
@@ -242,17 +248,17 @@ export function ScoreboardHero({
             </div>
             <div className="mt-2 flex items-center justify-between gap-2 text-xs tabular-nums sm:text-sm">
               <span className="truncate font-medium text-white">{snapshot.bowler.name}</span>
-              <span className="shrink-0 text-slate-300">
+              <span className="shrink-0 text-slate-200">
                 <strong className="text-white">
                   {snapshot.bowler.wickets}/{snapshot.bowler.runsConceded}
                 </strong>{' '}
                 ({snapshot.bowler.overs})
-                <span className="ml-2 hidden text-xs text-slate-400 sm:inline">
+                <span className="ml-2 hidden text-xs text-slate-300 sm:inline">
                   ECON {snapshot.bowler.economy.toFixed(2)}
                 </span>
               </span>
             </div>
-            <p className="mt-1 text-[11px] text-slate-400">
+            <p className="mt-1 text-[11px] text-slate-300">
               Maidens: {snapshot.bowler.maidens} · Updated at {snapshot.score.oversDisplay} overs
             </p>
           </div>
@@ -264,7 +270,7 @@ export function ScoreboardHero({
             <button
               type="button"
               onClick={onQuickPredictMobile}
-              className="flex w-full items-center justify-between gap-2 rounded-xl border border-limeAccent/45 bg-limeAccent/15 px-3.5 py-2.5 text-left transition hover:bg-limeAccent/20"
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-limeAccent/45 bg-limeAccent/15 px-3.5 py-2.5 text-left transition hover:bg-limeAccent/20 active:scale-[0.99]"
             >
               <div className="min-w-0">
                 <p className="text-xs font-bold text-limeAccent">
@@ -276,7 +282,7 @@ export function ScoreboardHero({
                   {match.nextPrediction.locksAt}
                 </p>
               </div>
-              <span className="shrink-0 rounded-lg bg-limeAccent px-2.5 py-1 text-xs font-extrabold text-canvas">
+              <span className="shrink-0 rounded-lg bg-limeAccent px-2.5 py-1 text-xs font-extrabold text-[#090D11]">
                 Pick
               </span>
             </button>
@@ -309,19 +315,19 @@ export function StickyMiniScore({
     <div
       role="region"
       aria-label="Pinned live mini score"
-      className="fixed inset-x-0 top-14 z-20 border-b border-slate-800 bg-canvas/95 px-3 py-2 shadow-lg backdrop-blur-md lg:hidden"
+      className="fixed inset-x-0 top-14 z-20 border-b border-edge bg-surface/95 px-3 py-1.5 shadow-card backdrop-blur-md lg:hidden"
     >
       <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-2">
         <button
           type="button"
           onClick={onJumpTop}
-          className="flex min-w-0 items-center gap-2 text-left"
+          className="flex min-h-[44px] min-w-0 items-center gap-2 text-left"
         >
           <TeamFlag code={snapshot.battingTeamCode} size="sm" />
-          <span className="font-display text-lg font-extrabold tracking-wide text-white tabular-nums">
+          <span className="font-display text-lg font-extrabold tracking-wide text-ink-primary tabular-nums">
             {snapshot.battingTeamCode} {snapshot.score.runs}/{snapshot.score.wickets}
           </span>
-          <span className="text-xs font-medium text-slate-400 tabular-nums">
+          <span className="text-xs font-medium text-ink-secondary tabular-nums">
             ({snapshot.score.oversDisplay})
           </span>
           {snapshot.lastDeliveryOutcome && (
@@ -339,7 +345,7 @@ export function StickyMiniScore({
           <button
             type="button"
             onClick={onOpenPredict}
-            className="shrink-0 rounded-lg bg-limeAccent px-2.5 py-1 text-[11px] font-extrabold text-canvas"
+            className="min-h-[36px] shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[11px] font-extrabold text-accent-ink transition hover:bg-accent-hover active:scale-95"
           >
             Ov {match.nextPrediction.over}
           </button>
