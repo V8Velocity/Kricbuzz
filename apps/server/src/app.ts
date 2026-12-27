@@ -12,6 +12,7 @@ import { createErrorHandler, notFoundHandler } from './http/errorHandler.js';
 import { createAuthRouter } from './http/routes/auth.js';
 import { createHealthRouter } from './http/routes/health.js';
 import { createMatchesRouter } from './http/routes/matches.js';
+import { createLlmAdapter, type LlmAdapter } from './lib/llmAdapter.js';
 import {
   createRedisEventPublisher,
   createRedisEventSubscriber,
@@ -32,6 +33,8 @@ export interface CreateAppOptions {
   eventBusNamespace?: string;
   /** Disable automatic Redis pub/sub subscription (useful in unit tests without Redis). */
   enableRedisSubscriber?: boolean;
+  /** Optional custom LLM adapter (e.g. local_test in integration tests). */
+  llm?: LlmAdapter;
   wsHubOptions?: Partial<
     Pick<
       WebSocketHubOptions,
@@ -122,6 +125,8 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
   // General API body size cap (32kb)
   app.use(express.json({ limit: '32kb' }));
 
+  const llm = options.llm ?? createLlmAdapter(env);
+
   // Public & RBAC-enforced match routes — no /v1 prefix and no auth wall for public scores
   app.use('/api', createHealthRouter(db, redis));
   app.use(
@@ -132,6 +137,7 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
       env,
       rateLimitNamespace,
       publisher,
+      llm,
       localBroadcast: (matchId, event) => wsHub.broadcast(matchId, event),
     }),
   );

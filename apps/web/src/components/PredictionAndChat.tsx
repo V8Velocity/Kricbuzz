@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
   ChatMessage,
   LeaderboardEntry,
@@ -283,6 +283,8 @@ function formatMessageTime(iso: string): string {
   }
 }
 
+const QUICK_REACTIONS = ['What a shot!', 'Huge wicket!', 'Deadly spell!', 'Sixer!'] as const;
+
 export function ChatPanel({
   messages,
   currentUser,
@@ -297,50 +299,124 @@ export function ChatPanel({
   submitting,
   isOffline,
 }: ChatPanelProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [unseenCount, setUnseenCount] = useState(0);
+  const prevCountRef = useRef(messages.length);
+
+  useEffect(() => {
+    const added = messages.length - prevCountRef.current;
+    prevCountRef.current = messages.length;
+    if (added <= 0) {
+      return;
+    }
+    if (isAtBottom && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    } else {
+      setUnseenCount((prev) => prev + added);
+    }
+  }, [messages.length, isAtBottom]);
+
+  function handleScroll() {
+    const el = listRef.current;
+    if (!el) {
+      return;
+    }
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+    setIsAtBottom(nearBottom);
+    if (nearBottom) {
+      setUnseenCount(0);
+    }
+  }
+
+  function jumpToLatest() {
+    if (listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+    setIsAtBottom(true);
+    setUnseenCount(0);
+  }
+
   return (
     <section
       aria-label="Live fan chat"
       className="flex flex-col rounded-2xl border border-slate-800/90 bg-panel p-5"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">Live Fan Chat</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            Live Fan Chat
+          </h2>
+          <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+            Moderated
+          </span>
+        </div>
         <span className="text-[11px] tabular-nums text-slate-400">
           {messages.length} {messages.length === 1 ? 'message' : 'messages'}
         </span>
       </div>
 
-      <div
-        aria-live="polite"
-        className="mt-3 max-h-[320px] min-h-[160px] space-y-2.5 overflow-y-auto rounded-xl border border-slate-800 bg-canvas p-3"
-      >
-        {messages.length === 0 ? (
-          <div className="flex h-36 flex-col items-center justify-center text-center">
-            <p className="text-xs font-semibold text-slate-300">No fan messages yet</p>
-            <p className="mt-1 max-w-[220px] text-[11px] text-slate-500">
-              Start the conversation once signed in. Zero fabricated fan messages are shown.
-            </p>
-          </div>
-        ) : (
-          messages.map((msg) => (
-            <div key={msg.id} className="flex items-start gap-2.5 text-xs">
-              <span
-                aria-hidden="true"
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-panel text-[10px] font-bold text-limeAccent"
-              >
-                {getInitials(msg.authorName)}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="truncate font-semibold text-slate-100">{msg.authorName}</span>
-                  <span className="shrink-0 text-[10px] tabular-nums text-slate-500">
-                    {formatMessageTime(msg.createdAt)}
-                  </span>
-                </div>
-                <p className="mt-0.5 break-words text-slate-300">{msg.text}</p>
-              </div>
+      <div className="relative mt-3">
+        <div
+          ref={listRef}
+          onScroll={handleScroll}
+          aria-live="polite"
+          className="max-h-[320px] min-h-[160px] space-y-2.5 overflow-y-auto rounded-xl border border-slate-800 bg-canvas p-3"
+        >
+          {messages.length === 0 ? (
+            <div className="flex h-36 flex-col items-center justify-center text-center">
+              <p className="text-xs font-semibold text-slate-300">No fan messages yet</p>
+              <p className="mt-1 max-w-[220px] text-[11px] text-slate-500">
+                Start the conversation once signed in. Zero fabricated fan messages are shown.
+              </p>
             </div>
-          ))
+          ) : (
+            messages.map((msg) => (
+              <div key={msg.id} className="flex items-start gap-2.5 text-xs">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-panel text-[10px] font-bold text-limeAccent"
+                >
+                  {getInitials(msg.authorName)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate font-semibold text-slate-100">{msg.authorName}</span>
+                    <span className="shrink-0 text-[10px] tabular-nums text-slate-500">
+                      {formatMessageTime(msg.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 break-words text-slate-300">{msg.text}</p>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {unseenCount > 0 && !isAtBottom && (
+          <button
+            type="button"
+            onClick={jumpToLatest}
+            className="absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full bg-limeAccent px-3 py-1 text-[11px] font-extrabold text-canvas shadow-lg"
+          >
+            ↓ {unseenCount} new {unseenCount === 1 ? 'message' : 'messages'}
+          </button>
         )}
+      </div>
+
+      {/* Quick cricket reactions — prefill composer to flow through the exact same moderated path */}
+      <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Quick cricket reactions">
+        {QUICK_REACTIONS.map((reaction) => (
+          <button
+            key={reaction}
+            type="button"
+            disabled={isOffline || submitting}
+            onClick={() => onChatTextChange(reaction)}
+            className="rounded-lg border border-slate-800 bg-canvas px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-limeAccent/60 hover:text-limeAccent disabled:opacity-40"
+          >
+            {reaction}
+          </button>
+        ))}
       </div>
 
       {chatConfirmPending && pendingChatDraft && currentUser && (

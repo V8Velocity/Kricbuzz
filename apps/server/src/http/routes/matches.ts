@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, lt } from 'drizzle-orm';
 import { Router } from 'express';
 import {
   AppError,
@@ -25,6 +25,7 @@ import {
 import type { ServerEnv } from '../../config/env.js';
 import type { AppDatabase } from '../../db/client.js';
 import { chatMessages, deliveries, innings } from '../../db/schema.js';
+import { createLlmAdapter, type LlmAdapter } from '../../lib/llmAdapter.js';
 import type { RealtimePublisher } from '../../lib/realtimeBus.js';
 import type { RedisHandle } from '../../lib/redis.js';
 import {
@@ -32,6 +33,7 @@ import {
   dispatchCommittedBallEvent,
 } from '../../services/deliveryService.js';
 import { getMatchById, listMatches } from '../../services/matchService.js';
+import { moderateChatMessage } from '../../services/moderationService.js';
 import {
   dispatchLeaderboardUpdate,
   getEditionLeaderboard,
@@ -51,6 +53,7 @@ export interface MatchesRouterOptions {
   env: ServerEnv;
   rateLimitNamespace: string;
   publisher?: RealtimePublisher;
+  llm?: LlmAdapter;
   localBroadcast?: (matchId: string, event: WsServerEvent) => void;
 }
 
@@ -65,6 +68,7 @@ function readMatchId(param: string | string[] | undefined): string {
 
 export function createMatchesRouter(options: MatchesRouterOptions): Router {
   const { db, redis, env, rateLimitNamespace, publisher, localBroadcast } = options;
+  const llm = options.llm ?? createLlmAdapter(env);
   const router = Router();
   const optionalAuth = createOptionalAuthMiddleware(db);
   const requireAuth = createRequireAuthMiddleware(db);
@@ -76,6 +80,16 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
     message: 'Ask the match quota exceeded. Please try again shortly.',
     redis,
     keyExtractor: (req) => (req.auth ? `user:${req.auth.user.id}` : `ip:${getClientIp(req)}`),
+  });
+
+  // Sliding window: 5 messages per user per match in 10 seconds across API replicas
+  const chatRateLimiter = createSlidingWindowRateLimiter({
+    prefix: `${rateLimitNamespace}:chat`,
+    windowMs: 10_000,
+    maxRequests: 5,
+    message: 'Chat rate limit reached (max 5 messages per 10 seconds). Please wait a moment.',
+    redis,
+    keyExtractor: (req) => `user:${req.auth!.user.id}:match:${readMatchId(req.params.id)}`,
   });
 
   // --- Public Read Endpoints (no auth wall) ---
@@ -278,6 +292,22 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
         throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
       }
 
+      const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+      const limit = Number.isInteger(rawLimit) && rawLimit >= 1 && rawLimit <= 100 ? rawLimit : 50;
+      const rawBefore = typeof req.query.before === 'string' ? req.query.before.trim() : '';
+      const beforeDate = rawBefore ? new Date(rawBefore) : null;
+      if (beforeDate && Number.isNaN(beforeDate.getTime())) {
+        throw new AppError('VALIDATION_ERROR', 'Query parameter "before" must be a valid ISO timestamp.');
+      }
+
+      const conditions = [
+        eq(chatMessages.matchId, matchId),
+        eq(chatMessages.moderationStatus, 'approved'),
+      ];
+      if (beforeDate) {
+        conditions.push(lt(chatMessages.createdAt, beforeDate));
+      }
+
       const rows = await db
         .select({
           id: chatMessages.id,
@@ -288,11 +318,9 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
           createdAt: chatMessages.createdAt,
         })
         .from(chatMessages)
-        .where(
-          and(eq(chatMessages.matchId, matchId), eq(chatMessages.moderationStatus, 'approved')),
-        )
+        .where(and(...conditions))
         .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
-        .limit(50);
+        .limit(limit);
 
       const messages = rows.reverse().map((row) => ({
         id: row.id,
@@ -376,6 +404,7 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
     '/matches/:id/chat',
     requireAuth,
     requireRole('fan', 'admin'),
+    chatRateLimiter,
     async (req, res, next) => {
       try {
         const matchId = readMatchId(req.params.id);
@@ -386,6 +415,8 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
           throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
         }
 
+        const moderation = await moderateChatMessage(body.text, llm);
+
         const [inserted] = await db
           .insert(chatMessages)
           .values({
@@ -394,7 +425,7 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
             authorName: req.auth!.user.name,
             text: body.text,
             moderationStatus: 'approved',
-            moderationSource: 'local',
+            moderationSource: moderation.source,
           })
           .returning();
 

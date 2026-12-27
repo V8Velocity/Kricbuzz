@@ -12,6 +12,7 @@ import {
 } from '@krikbuzz/shared';
 import type { AppDatabase } from '../db/client.js';
 import { sessions, users } from '../db/schema.js';
+import { assertSafeDisplayName } from './moderationService.js';
 
 const ARGON2_OPTIONS: argon2.Options = {
   type: argon2.argon2id,
@@ -97,6 +98,7 @@ export async function signupFan(
   const parsed = SignupRequestSchema.parse(rawInput);
   const email = normalizeEmail(parsed.email);
   const name = parsed.name.trim();
+  assertSafeDisplayName(name);
   const passwordHash = await hashPassword(parsed.password);
   const rawToken = generateOpaqueToken();
   const tokenHash = hashSessionToken(rawToken);
@@ -271,6 +273,7 @@ export async function provisionAdminUser(
   const parsed = SignupRequestSchema.parse(rawInput);
   const email = normalizeEmail(parsed.email);
   const name = parsed.name.trim();
+  assertSafeDisplayName(name);
   const passwordHash = await hashPassword(parsed.password);
   const now = new Date();
 
