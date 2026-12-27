@@ -400,3 +400,29 @@ npm run dev
 - `npm run verify:ui`: **PASS** — `blankTailPx: 0`, `overflowPx: 0`, `headerOverlapPx: 0`, `statusText: "Live"`, `Last 12 legal balls` verified across `1363×936`, `768×1024`, `390×844`, `360×800`
 - `npm run verify:blackbox`: **PASS** — `11/11` independent contract endpoint + `/ws` checks
 - **Not run / unchanged**: Deployed site (`https://krikbuzz-live-uflj.onrender.com`) was **not** updated or load-tested; push/deploy awaits user authorization.
+
+---
+
+## Live-Update Sync Fixes (Analysis Cursor Gate & No-Reload Highlights) — COMPLETE (Local Verified)
+
+**Completed**: 2026-12-28  
+**Scope**: Addressed both observations in `Krikbuzz-Live-Sync-Fixes.md` with controlled regression tests and minimal targeted fixes. Production data and the deployed site were left unchanged.
+
+### Root Causes & Fixes
+
+1. **Keep Analysis from showing a future ball (`apps/web/src/lib/analysisSync.ts`, `App.tsx`)**:
+   - **Cause**: `GET /api/matches/:id/scorecard` could read a newly committed ball (`seq = N+1`, e.g., `54/1 at 5.2`) before the WebSocket `ball` frame for `N+1` arrived on the client, promoting the future scorecard while the headline scoreboard was still at `N` (`53/1 at 5.1`).
+   - **Fix**: Added pure cursor-gated `ScorecardSyncState` (`receiveScorecardResponse`, `advanceLiveCursor`, `hasPendingFutureScorecard`) scoping responses by `(matchId, edition, lastSeq)`. Any scorecard ahead of the applied live WS cursor is buffered in `bufferedFuture` and promoted immediately once the matching live ball commits (or triggers the existing `/balls?since=<cursor>` replay path if a gap persists > `1200ms`). Late out-of-order responses never roll back a newer chart, wide/no-ball deliveries (same over label, higher `seq`) stay gated by `seq`, and deliberately selecting earlier Innings 1 never marks lag against Innings 2.
+   - **Tests**: `apps/web/src/lib/analysisSync.test.ts` (`2/2` pass: `53/1 (5.1)` vs future `54/1 (5.2)` buffering + promotion, wide/no-ball same-over gating, out-of-order rejection, both innings switches, edition rollover).
+2. **Make the three highlights appear without a page refresh (`apps/web/src/lib/highlightsSync.ts`, `App.tsx`, `apps/server/src/worker/simulator.ts`, `apps/server/src/index.ts`)**:
+   - **Cause**: Embedded `SimulatorWorker` published `summary` only through Redis Pub/Sub (without `localBroadcast` or shared `hubApp.publisher`), and the web client only called `fetchHighlights()` once on initial load — never reconciling on innings transition, reconnect, or bounded retry when generation was still pending, nor pruning stale prior-edition summaries.
+   - **Fix**: Wired `publisher: hubApp.publisher` + `localBroadcast` into embedded `SimulatorWorker` (0ms direct delivery to connected tabs + zero self-echo via shared `originId`), added pure keyed `HighlightsStore` (`mergeSummaryEvents`, `selectPreviousInningsHighlights`, `prunePriorEditionHighlights`, `needsPreviousInningsHighlightsReconcile`), and wired transition + reconnect reconciliation with bounded retry `[500, 1500, 3000, 5000]` ms in `App.tsx`.
+   - **Tests**: `apps/web/src/lib/highlightsSync.test.ts` (`2/2` pass: delayed summary arriving during Innings 2, duplicate suppression, prior-edition rejection & pruning) + `apps/server/src/phase09.highlights.integration.test.ts` (`2/2` pass: already-open tab connected to embedded `SimulatorWorker` receives all 3 Innings 1 highlights live without reload and matches fresh guest REST read).
+
+### Observed Verification Results (Local Only)
+
+- `npm run format:check`, `npm run lint`, `npm run build`, `npm run typecheck`: **PASS** (0 errors, 0 warnings)
+- `npm run test:unit`: **PASS** — `11` files, **`29/29`** tests (`@krikbuzz/shared` `8/8`, `@krikbuzz/web` `21/21` including `analysisSync.test.ts` & `highlightsSync.test.ts`)
+- Server integration suites (`phase09.highlights`, `phase04.realtime`, `phase10.ha`, `phase08.ai`): **PASS** — `4` files, **`10/10`** tests
+- `npm run verify:ui`: **PASS** across `1363×936`, `768×1024`, `390×844`, `360×800` (`blankTailPx: 0`, `overflowPx: 0`, `headerOverlapPx: 0`, `statusText: "Live"`)
+- **Not run**: No deployment, push, or hosted load test was executed.

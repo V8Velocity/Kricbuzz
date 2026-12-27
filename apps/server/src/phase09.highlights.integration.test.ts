@@ -11,6 +11,7 @@ import { createLogger } from './lib/logger.js';
 import { createRedisHandle, type RedisHandle } from './lib/redis.js';
 import { signupFan } from './services/authService.js';
 import { setupIsolatedTestDb, type IsolatedTestDb } from './test/testDb.js';
+import { SimulatorWorker } from './worker/simulator.js';
 
 let testDb: IsolatedTestDb;
 let redis: RedisHandle;
@@ -115,4 +116,75 @@ describe('Phase 09 · Innings highlights generation, persistence, and summary br
       await hub.close();
     }
   });
+
+  it('Issue 2 regression: already-open tab connected to embedded SimulatorWorker receives Innings 1 summary live without reload and matches a fresh guest REST read', async () => {
+    const hub = createHubApp({
+      db: testDb.handle.db,
+      redis,
+      env,
+      logger,
+      rateLimitNamespace: `phase09-sim-rl-${crypto.randomBytes(4).toString('hex')}`,
+      eventBusNamespace: `phase09-sim-bus-${crypto.randomBytes(4).toString('hex')}`,
+    });
+    await hub.ready;
+    await new Promise<void>((resolve) => hub.server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (hub.server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    // Already-open tab connects during Innings 1
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?matchId=${DEMO_MATCH_ID}&since=0`);
+    const liveSummaries: WsSummaryEvent[] = [];
+
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', (err) => reject(err));
+    });
+    ws.on('message', (raw) => {
+      const parsed = WsServerEventSchema.safeParse(JSON.parse(raw.toString('utf8')));
+      if (parsed.success && parsed.data.type === 'summary') {
+        liveSummaries.push(parsed.data);
+      }
+    });
+
+    // Embedded SimulatorWorker configured identically to apps/server/src/index.ts
+    const worker = new SimulatorWorker({
+      db: testDb.handle.db,
+      redis,
+      logger,
+      matchId: DEMO_MATCH_ID,
+      intervalMs: 2400,
+      heartbeatMs: 5000,
+      publisher: hub.publisher,
+      localBroadcast: (matchId, event) => hub.wsHub.broadcast(matchId, event),
+    });
+
+    try {
+      // Advance SimulatorWorker ticks until Innings 1 completes (max 150 ticks to handle extras)
+      let ticks = 0;
+      while (liveSummaries.length < 2 && ticks < 160) {
+        await worker.tick({ force: true });
+        ticks += 1;
+        if (liveSummaries.length >= 2) break;
+      }
+
+      // Allow async post-commit highlight generation promise to flush
+      await new Promise((r) => setTimeout(r, 150));
+
+      const openTabEn = liveSummaries.find((s) => s.innings === 1 && s.language === 'en');
+      expect(openTabEn).toBeDefined();
+      expect(openTabEn?.items).toHaveLength(3);
+
+      // Fresh guest fetches GET /api/matches/demo/highlights -> exact same 3 highlights!
+      const freshGuestRes = await fetch(`${baseUrl}/api/matches/demo/highlights?edition=1`);
+      expect(freshGuestRes.status).toBe(200);
+      const freshBody = (await freshGuestRes.json()) as {
+        highlights: Array<{ innings: number; language: string; items: Array<{ text: string }> }>;
+      };
+      const freshGuestEn = freshBody.highlights.find((h) => h.innings === 1 && h.language === 'en');
+      expect(freshGuestEn?.items.map((i) => i.text)).toEqual(openTabEn?.items.map((i) => i.text));
+    } finally {
+      ws.close();
+      await hub.close();
+    }
+  }, 30_000);
 });

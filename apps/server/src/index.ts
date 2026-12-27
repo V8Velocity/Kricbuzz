@@ -64,6 +64,8 @@ async function main(): Promise<void> {
       matchId: env.SIMULATOR_MATCH_ID,
       intervalMs: env.SIMULATOR_INTERVAL_MS,
       heartbeatMs: env.SIMULATOR_HEARTBEAT_MS,
+      publisher: hubApp.publisher,
+      localBroadcast: (matchId, event) => hubApp.wsHub.broadcast(matchId, event),
     });
     void embeddedSimulator.start();
     logger.info({ matchId: env.SIMULATOR_MATCH_ID }, 'Embedded simulator worker started');

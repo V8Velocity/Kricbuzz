@@ -9,12 +9,10 @@ import {
 import {
   WsServerEventSchema,
   type AuthResponse,
-  type MatchScorecardResponse,
   type MatchSummary,
   type PredictionBucket,
   type PredictionRecord,
   type SanitizedUser,
-  type WsSummaryEvent,
 } from '@krikbuzz/shared';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { AskDrawer } from './components/AskDrawer';
@@ -59,6 +57,21 @@ import {
   type PredictionDraft,
   type PredictionDraftEvaluation,
 } from './lib/drafts';
+import {
+  advanceLiveCursor,
+  createInitialScorecardSyncState,
+  hasPendingFutureScorecard,
+  receiveScorecardResponse,
+  type ScorecardSyncState,
+} from './lib/analysisSync';
+import {
+  HIGHLIGHTS_RETRY_DELAYS_MS,
+  mergeSummaryEvents,
+  needsPreviousInningsHighlightsReconcile,
+  prunePriorEditionHighlights,
+  selectPreviousInningsHighlights,
+  type HighlightsStore,
+} from './lib/highlightsSync';
 import { loadOfflinePublicSnapshot, saveOfflinePublicSnapshot } from './lib/offlineStore';
 import { buildLastLegalBallsRecap, buildMissedRecap, type MissedRecap } from './lib/recap';
 import {
@@ -117,8 +130,11 @@ export function App() {
   const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
   const [isStale, setIsStale] = useState(false);
 
-  // Scorecard & Analysis data (fetched from GET /api/matches/:id/scorecard)
-  const [scorecard, setScorecard] = useState<MatchScorecardResponse | null>(null);
+  // Scorecard & Analysis data (cursor-gated so REST never overtakes the live WS scoreboard)
+  const [scorecardSync, setScorecardSync] = useState<ScorecardSyncState>(() =>
+    createInitialScorecardSyncState(),
+  );
+  const scorecard = scorecardSync.visible;
   const [scorecardLoading, setScorecardLoading] = useState(false);
   const [scorecardError, setScorecardError] = useState<string | null>(null);
 
@@ -134,12 +150,13 @@ export function App() {
   const [timelineInnings, setTimelineInnings] = useState<number | null>(null);
   const [archiveBalls, setArchiveBalls] = useState<BallFeedItem[]>([]);
   const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
-  const [summaries, setSummaries] = useState<WsSummaryEvent[]>([]);
+  const [highlightsStore, setHighlightsStore] = useState<HighlightsStore>({});
   const awayFromSeqRef = useRef<number | null>(null);
   const recapReqIdRef = useRef<number>(0);
   const scorecardReqIdRef = useRef<number>(0);
 
   const cursorRef = useRef<number>(0);
+  const editionRef = useRef<number>(1);
   const hadConnectedOnceRef = useRef<boolean>(false);
   const gapRepairInFlightRef = useRef<boolean>(false);
 
@@ -207,7 +224,13 @@ export function App() {
           }
 
           if (initialSc) {
-            setScorecard(initialSc);
+            setScorecardSync(
+              createInitialScorecardSyncState(initialSc, {
+                matchId: primary.id,
+                edition: primary.currentEdition,
+                lastSeq: primary.lastSeq,
+              }),
+            );
           }
 
           void saveOfflinePublicSnapshot({
@@ -220,6 +243,7 @@ export function App() {
           setOfflineSavedAt(null);
 
           cursorRef.current = primary.lastSeq;
+          editionRef.current = primary.currentEdition;
           saveStoredMatchCursor(primary.id, primary.lastSeq);
           setStreamStore(
             createInitialStreamStore({
@@ -229,18 +253,22 @@ export function App() {
               leaderboard: initialLb,
             }),
           );
-          setSummaries(
-            initialHighlights.map((h) => ({
-              type: 'summary' as const,
-              matchId: h.matchId,
-              edition: h.edition,
-              innings: h.innings,
-              language: h.language,
-              items: h.items,
-              source: h.source,
-              asOfSeq: h.asOfSeq,
-              serverTime: h.createdAt,
-            })),
+          setHighlightsStore(
+            mergeSummaryEvents(
+              {},
+              initialHighlights.map((h) => ({
+                type: 'summary' as const,
+                matchId: h.matchId,
+                edition: h.edition,
+                innings: h.innings,
+                language: h.language,
+                items: h.items,
+                source: h.source,
+                asOfSeq: h.asOfSeq,
+                serverTime: h.createdAt,
+              })),
+              { activeMatchId: primary.id, activeEdition: primary.currentEdition },
+            ),
           );
         }
 
@@ -255,7 +283,13 @@ export function App() {
           if (cached) {
             setMatches([cached.match]);
             if (cached.scorecard) {
-              setScorecard(cached.scorecard);
+              setScorecardSync(
+                createInitialScorecardSyncState(cached.scorecard, {
+                  matchId: cached.match.id,
+                  edition: cached.match.currentEdition,
+                  lastSeq: cached.seq,
+                }),
+              );
             }
             cursorRef.current = cached.seq;
             setStreamStore(
@@ -326,6 +360,29 @@ export function App() {
 
   const currentEdition = demoMatch?.currentEdition ?? 1;
   const currentSeq = demoMatch?.lastSeq ?? 0;
+  editionRef.current = currentEdition;
+
+  // Keep cursor-gated scorecard state synchronized whenever the applied live cursor advances,
+  // and prune prior-edition highlights on edition rollover.
+  useEffect(() => {
+    if (!demoMatchId) {
+      return;
+    }
+    setScorecardSync((prev) =>
+      advanceLiveCursor(prev, {
+        matchId: demoMatchId,
+        edition: currentEdition,
+        lastSeq: currentSeq,
+      }),
+    );
+  }, [demoMatchId, currentEdition, currentSeq]);
+
+  useEffect(() => {
+    if (!demoMatchId) {
+      return;
+    }
+    setHighlightsStore((prev) => prunePriorEditionHighlights(prev, demoMatchId, currentEdition));
+  }, [demoMatchId, currentEdition]);
 
   // Observe main scoreboard hero to toggle sticky mobile mini-score on scroll
   useEffect(() => {
@@ -357,7 +414,7 @@ export function App() {
   }, [connectionState, lastSyncedAt]);
 
   // Refresh full scorecard whenever Scorecard/Analysis tab is active and seq advances;
-  // guard with request nonce so delayed out-of-order HTTP responses never overwrite newer state.
+  // gate responses against the applied live WS cursor so REST never shows a future ball.
   const loadScorecard = useCallback(async (matchId: string, edition: number) => {
     const reqId = ++scorecardReqIdRef.current;
     setScorecardLoading(true);
@@ -365,8 +422,12 @@ export function App() {
     try {
       const data = await fetchScorecard(matchId, edition);
       if (reqId === scorecardReqIdRef.current) {
-        setScorecard((prev) =>
-          prev && prev.edition === data.edition && prev.lastSeq > data.lastSeq ? prev : data,
+        setScorecardSync((prev) =>
+          receiveScorecardResponse(prev, data, {
+            matchId,
+            edition: editionRef.current,
+            lastSeq: cursorRef.current,
+          }),
         );
       }
     } catch (err) {
@@ -388,6 +449,131 @@ export function App() {
       void loadScorecard(demoMatchId, currentEdition);
     }
   }, [demoMatchId, currentEdition, currentSeq, activeTab, loadScorecard]);
+
+  // If a buffered future scorecard stays ahead of the live WS cursor (missed WS ball),
+  // reuse the existing replay path via /balls?since=<cursor> without stalling the scoreboard.
+  const hasFutureBuffered =
+    demoMatchId !== null &&
+    hasPendingFutureScorecard(scorecardSync, {
+      matchId: demoMatchId,
+      edition: currentEdition,
+      lastSeq: currentSeq,
+    });
+
+  useEffect(() => {
+    if (!demoMatchId || !hasFutureBuffered || connectionState === 'offline') {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (gapRepairInFlightRef.current) {
+        return;
+      }
+      gapRepairInFlightRef.current = true;
+      void fetchBallsSince(demoMatchId, cursorRef.current)
+        .then((repaired) => {
+          if (repaired.length === 0) {
+            return;
+          }
+          setStreamStore((prev) => {
+            if (!prev || prev.matchId !== demoMatchId) {
+              return prev;
+            }
+            const next = applyRepairedBallsToStream(prev, repaired);
+            cursorRef.current = next.lastContiguousSeq;
+            editionRef.current = next.snapshot.edition;
+            saveStoredMatchCursor(demoMatchId, next.lastContiguousSeq);
+            return next;
+          });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          gapRepairInFlightRef.current = false;
+        });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [demoMatchId, hasFutureBuffered, connectionState]);
+
+  // Reconcile missing previous-innings highlights on transition with bounded retry
+  // (handles delayed summary worker or missed WS summary event without requiring page reload).
+  const prevInningsParams = demoMatch
+    ? {
+        matchId: demoMatch.id,
+        edition: demoMatch.currentEdition,
+        currentInnings: demoMatch.currentInnings,
+        matchStatus: demoMatch.status,
+        hasFirstInningsSummary: demoMatch.snapshot.firstInningsSummary !== null,
+      }
+    : null;
+
+  const previousInningsSummaries = prevInningsParams
+    ? selectPreviousInningsHighlights(highlightsStore, prevInningsParams)
+    : [];
+
+  const needsHighlightsReconcile =
+    prevInningsParams !== null &&
+    needsPreviousInningsHighlightsReconcile(highlightsStore, prevInningsParams);
+
+  useEffect(() => {
+    if (!demoMatchId || !needsHighlightsReconcile || connectionState === 'offline') {
+      return;
+    }
+
+    let cancelled = false;
+    const timers: number[] = [];
+
+    const pullHighlights = async () => {
+      try {
+        const items = await fetchHighlights(demoMatchId, currentEdition);
+        if (cancelled || items.length === 0) {
+          return false;
+        }
+        setHighlightsStore((prev) =>
+          mergeSummaryEvents(
+            prev,
+            items.map((h) => ({
+              type: 'summary' as const,
+              matchId: h.matchId,
+              edition: h.edition,
+              innings: h.innings,
+              language: h.language,
+              items: h.items,
+              source: h.source,
+              asOfSeq: h.asOfSeq,
+              serverTime: h.createdAt,
+            })),
+            { activeMatchId: demoMatchId, activeEdition: editionRef.current },
+          ),
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    void (async () => {
+      const foundImmediately = await pullHighlights();
+      if (foundImmediately || cancelled) {
+        return;
+      }
+      let cumulativeDelay = 0;
+      for (const stepMs of HIGHLIGHTS_RETRY_DELAYS_MS) {
+        cumulativeDelay += stepMs;
+        const t = window.setTimeout(() => {
+          if (!cancelled) {
+            void pullHighlights();
+          }
+        }, cumulativeDelay);
+        timers.push(t);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      for (const t of timers) {
+        window.clearTimeout(t);
+      }
+    };
+  }, [demoMatchId, currentEdition, needsHighlightsReconcile, connectionState]);
 
   const refreshMyPredictions = useCallback(async () => {
     if (!demoMatchId || !authToken) {
@@ -425,12 +611,13 @@ export function App() {
 
   const restoreNonBallStateAfterReconnect = useCallback(async (matchId: string) => {
     const recentSince = Math.max(0, cursorRef.current - INITIAL_RECENT_BALL_WINDOW);
-    const [restoredChat, restoredLb, recentBalls] = await Promise.all([
+    const [restoredChat, restoredLb, recentBalls, restoredHighlights] = await Promise.all([
       fetchChatMessages(matchId).catch(() => null),
       fetchLeaderboard(matchId)
         .then((r) => r.entries)
         .catch(() => null),
       fetchBallsSince(matchId, recentSince).catch(() => null),
+      fetchHighlights(matchId, editionRef.current).catch(() => null),
     ]);
 
     setStreamStore((prev) => {
@@ -441,6 +628,7 @@ export function App() {
       if (recentBalls) {
         next = applyRepairedBallsToStream(next, recentBalls);
         cursorRef.current = next.lastContiguousSeq;
+        editionRef.current = next.snapshot.edition;
         saveStoredMatchCursor(matchId, next.lastContiguousSeq);
       }
       return {
@@ -449,6 +637,27 @@ export function App() {
         leaderboard: restoredLb ?? next.leaderboard,
       };
     });
+
+    if (restoredHighlights && restoredHighlights.length > 0) {
+      setHighlightsStore((prev) =>
+        mergeSummaryEvents(
+          prev,
+          restoredHighlights.map((h) => ({
+            type: 'summary' as const,
+            matchId: h.matchId,
+            edition: h.edition,
+            innings: h.innings,
+            language: h.language,
+            items: h.items,
+            source: h.source,
+            asOfSeq: h.asOfSeq,
+            serverTime: h.createdAt,
+          })),
+          { activeMatchId: matchId, activeEdition: editionRef.current },
+        ),
+      );
+    }
+
     setLastSyncedAt(Date.now());
     setIsStale(false);
 
@@ -647,17 +856,12 @@ export function App() {
 
           if (msg.type === 'summary') {
             setStreamStore((prev) => (prev ? applySummaryEvent(prev, msg) : prev));
-            setSummaries((prev) => [
-              msg,
-              ...prev.filter(
-                (s) =>
-                  !(
-                    s.edition === msg.edition &&
-                    s.innings === msg.innings &&
-                    s.language === msg.language
-                  ),
-              ),
-            ]);
+            setHighlightsStore((prev) =>
+              mergeSummaryEvents(prev, [msg], {
+                activeMatchId: matchId,
+                activeEdition: editionRef.current,
+              }),
+            );
           }
         } catch {
           // Ignore unparseable frames safely
@@ -1121,10 +1325,10 @@ export function App() {
                 />
               )}
 
-              {/* Grounded 3-item Innings Highlights (collapsed disclosure by default) */}
-              {summaries.length > 0 && (
+              {/* Grounded 3-item Previous-Innings Highlights (collapsed disclosure by default) */}
+              {previousInningsSummaries.length > 0 && (
                 <InningsHighlightsCard
-                  summaries={summaries}
+                  summaries={previousInningsSummaries}
                   firstInningsSummary={demoMatch.snapshot.firstInningsSummary}
                   teamNames={{
                     [demoMatch.teams.home.code]: demoMatch.teams.home.name,

@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Logger } from 'pino';
+import type { WsServerEvent } from '@krikbuzz/shared';
 import { loadEnv } from '../config/env.js';
 import { createDatabase, type AppDatabase } from '../db/client.js';
 import { createLogger } from '../lib/logger.js';
@@ -23,6 +24,10 @@ export interface SimulatorWorkerOptions {
   heartbeatMs: number;
   hooks?: DeliveryTransactionHooks;
   eventBusNamespace?: string;
+  /** Optional shared publisher (prevents self-echo when embedded inside a Hub process). */
+  publisher?: RealtimePublisher;
+  /** Optional direct local hub broadcast so connected sockets receive balls, leaderboards, and summaries even if Redis Pub/Sub hiccups. */
+  localBroadcast?: (matchId: string, event: WsServerEvent) => void;
 }
 
 export interface SimulatorTickReport {
@@ -51,11 +56,13 @@ export class SimulatorWorker {
   private readonly publisher: RealtimePublisher;
 
   constructor(private readonly options: SimulatorWorkerOptions) {
-    this.publisher = createRedisEventPublisher(
-      options.redis,
-      options.logger,
-      options.eventBusNamespace ?? 'default',
-    );
+    this.publisher =
+      options.publisher ??
+      createRedisEventPublisher(
+        options.redis,
+        options.logger,
+        options.eventBusNamespace ?? 'default',
+      );
   }
 
   public async tick(tickOptions?: { force?: boolean; now?: Date }): Promise<SimulatorTickReport> {
@@ -100,11 +107,12 @@ export class SimulatorWorker {
       };
     }
 
-    // Immediately publish committed ball to Redis without waiting on any AI call
+    // Immediately publish committed ball to local hub + Redis without waiting on any AI call
     await dispatchCommittedBallEvent({
       db: this.options.db,
       event: result.wsBallEvent,
       publisher: this.publisher,
+      localBroadcast: this.options.localBroadcast,
     });
 
     if (result.overSettlement || result.inningsCompleted) {
@@ -115,6 +123,7 @@ export class SimulatorWorker {
         settledInnings: result.overSettlement?.innings ?? result.inningsCompleted?.innings,
         settledOver: result.overSettlement?.over,
         publisher: this.publisher,
+        localBroadcast: this.options.localBroadcast,
       });
     }
 
@@ -126,6 +135,7 @@ export class SimulatorWorker {
         inningsNumber: result.inningsCompleted.innings,
         finalSeq: result.inningsCompleted.finalSeq,
         publisher: this.publisher,
+        localBroadcast: this.options.localBroadcast,
       }).catch(() => undefined);
     }
 
