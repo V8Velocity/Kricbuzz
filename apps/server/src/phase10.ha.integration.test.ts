@@ -108,10 +108,14 @@ describe('Phase 10 · Two-instance HA fan-out, cross-replica writes, failover & 
     const base2 = `http://127.0.0.1:${port2}`;
 
     const clients1 = await Promise.all(
-      Array.from({ length: 25 }, () => connectClient(`ws://127.0.0.1:${port1}/ws?matchId=${DEMO_MATCH_ID}&since=0`)),
+      Array.from({ length: 25 }, () =>
+        connectClient(`ws://127.0.0.1:${port1}/ws?matchId=${DEMO_MATCH_ID}&since=0`),
+      ),
     );
     const clients2 = await Promise.all(
-      Array.from({ length: 25 }, () => connectClient(`ws://127.0.0.1:${port2}/ws?matchId=${DEMO_MATCH_ID}&since=0`)),
+      Array.from({ length: 25 }, () =>
+        connectClient(`ws://127.0.0.1:${port2}/ws?matchId=${DEMO_MATCH_ID}&since=0`),
+      ),
     );
 
     let failoverClient: PinClient | null = null;
@@ -195,7 +199,9 @@ describe('Phase 10 · Two-instance HA fan-out, cross-replica writes, failover & 
         });
       }
 
-      failoverClient = await connectClient(`ws://127.0.0.1:${port2}/ws?matchId=${DEMO_MATCH_ID}&since=4`);
+      failoverClient = await connectClient(
+        `ws://127.0.0.1:${port2}/ws?matchId=${DEMO_MATCH_ID}&since=4`,
+      );
       await waitUntil(() => failoverClient!.seqs.includes(5), 4000, 'Failover client missed seq 5');
       expect(failoverClient.seqs).toEqual([5]);
 
@@ -216,7 +222,11 @@ describe('Phase 10 · Two-instance HA fan-out, cross-replica writes, failover & 
       });
       expect(reconciled).toBe(1);
 
-      await waitUntil(() => failoverClient!.seqs.includes(6), 4000, 'Reconciled seq 6 not delivered');
+      await waitUntil(
+        () => failoverClient!.seqs.includes(6),
+        4000,
+        'Reconciled seq 6 not delivered',
+      );
       expect(failoverClient.seqs).toEqual([5, 6]);
     } finally {
       failoverClient?.close();

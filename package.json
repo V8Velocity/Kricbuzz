@@ -33,7 +33,9 @@
     "test:server": "npm --workspace @krikbuzz/server run test",
     "verify:proxy": "tsx scripts/verify-single-origin-proxy.ts",
     "verify:50clients": "tsx scripts/verify-50-clients.ts",
-    "verify:ui": "tsx scripts/inspect-responsive-ui.ts"
+    "verify:ui": "tsx scripts/inspect-responsive-ui.ts",
+    "verify:blackbox": "tsx scripts/verify-blackbox.ts",
+    "load:test": "tsx scripts/load-test.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

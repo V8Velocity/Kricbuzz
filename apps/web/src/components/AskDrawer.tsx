@@ -138,7 +138,10 @@ export function AskDrawer({
       rec.interimResults = true;
       rec.maxAlternatives = 1;
       rec.onresult = (ev) => {
-        const transcript = Array.from({ length: ev.results.length }, (_, i) => ev.results[i]?.[0]?.transcript ?? '')
+        const transcript = Array.from(
+          { length: ev.results.length },
+          (_, i) => ev.results[i]?.[0]?.transcript ?? '',
+        )
           .join(' ')
           .trim();
         if (transcript) {
@@ -157,7 +160,9 @@ export function AskDrawer({
         setListening(false);
       };
       recognitionRef.current = rec;
-      setVoiceStatus('Listening… transcript appears in the input box so you can edit before sending.');
+      setVoiceStatus(
+        'Listening… transcript appears in the input box so you can edit before sending.',
+      );
       setListening(true);
       rec.start();
     } catch {

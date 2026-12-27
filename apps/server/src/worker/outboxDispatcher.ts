@@ -38,7 +38,9 @@ export async function flushPendingOutbox(params: {
     if (localBroadcast) {
       localBroadcast(row.matchId, parsed.data);
     }
-    const published = publisher ? await publisher.publish(row.matchId, parsed.data) : Boolean(localBroadcast);
+    const published = publisher
+      ? await publisher.publish(row.matchId, parsed.data)
+      : Boolean(localBroadcast);
     if (published) {
       await db
         .update(eventOutbox)

@@ -51,7 +51,10 @@ self.addEventListener('fetch', (event) => {
       fetch(req)
         .then((res) => {
           const clone = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put('/index.html', clone)).catch(() => undefined);
+          caches
+            .open(CACHE_NAME)
+            .then((c) => c.put('/index.html', clone))
+            .catch(() => undefined);
           return res;
         })
         .catch(() => caches.match('/index.html')),
@@ -65,9 +68,17 @@ self.addEventListener('fetch', (event) => {
         return cached;
       }
       return fetch(req).then((res) => {
-        if (res.ok && (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/images/') || url.pathname.startsWith('/icons/'))) {
+        if (
+          res.ok &&
+          (url.pathname.startsWith('/assets/') ||
+            url.pathname.startsWith('/images/') ||
+            url.pathname.startsWith('/icons/'))
+        ) {
           const clone = res.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(req, clone)).catch(() => undefined);
+          caches
+            .open(CACHE_NAME)
+            .then((c) => c.put(req, clone))
+            .catch(() => undefined);
         }
         return res;
       });

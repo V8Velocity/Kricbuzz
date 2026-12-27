@@ -159,7 +159,11 @@ export async function processPendingCommentaryJobs(
       if (!deliveryRow || !matchRow) {
         await db
           .update(commentaryJobs)
-          .set({ status: 'failed', lastError: 'Delivery or match not found', updatedAt: new Date() })
+          .set({
+            status: 'failed',
+            lastError: 'Delivery or match not found',
+            updatedAt: new Date(),
+          })
           .where(eq(commentaryJobs.id, job.id));
         stats.failed += 1;
         continue;

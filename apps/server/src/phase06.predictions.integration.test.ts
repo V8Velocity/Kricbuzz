@@ -62,7 +62,10 @@ async function getJson<T>(urlPath: string, token?: string): Promise<{ status: nu
 async function openWsClient(since = 0): Promise<{
   ws: WebSocket;
   leaderboardEvents: WsLeaderboardEvent[];
-  waitForLeaderboard: (predicate: (e: WsLeaderboardEvent) => boolean, timeoutMs?: number) => Promise<WsLeaderboardEvent>;
+  waitForLeaderboard: (
+    predicate: (e: WsLeaderboardEvent) => boolean,
+    timeoutMs?: number,
+  ) => Promise<WsLeaderboardEvent>;
 }> {
   const ws = new WebSocket(`${wsBaseUrl}/ws?matchId=${DEMO_MATCH_ID}&since=${since}`);
   const leaderboardEvents: WsLeaderboardEvent[] = [];
@@ -98,7 +101,10 @@ async function openWsClient(since = 0): Promise<{
         return Promise.resolve(existing);
       }
       return new Promise<WsLeaderboardEvent>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Timed out waiting for leaderboard WS event')), timeoutMs);
+        const timer = setTimeout(
+          () => reject(new Error('Timed out waiting for leaderboard WS event')),
+          timeoutMs,
+        );
         waiters.push({
           predicate,
           resolve: (ev) => {
@@ -179,8 +185,16 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
 
     // Simultaneous double POST for Over 1 by Fan A: exactly one 201 and one 409 duplicate
     const [r1, r2] = await Promise.all([
-      postJson('/api/matches/demo/predictions', { innings: 1, over: 1, bucket: '6-10' }, fanA.token),
-      postJson('/api/matches/demo/predictions', { innings: 1, over: 1, bucket: '6-10' }, fanA.token),
+      postJson(
+        '/api/matches/demo/predictions',
+        { innings: 1, over: 1, bucket: '6-10' },
+        fanA.token,
+      ),
+      postJson(
+        '/api/matches/demo/predictions',
+        { innings: 1, over: 1, bucket: '6-10' },
+        fanA.token,
+      ),
     ]);
     const statuses = [r1.status, r2.status].sort();
     expect(statuses).toEqual([201, 409]);
@@ -254,7 +268,9 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
       env.SESSION_TTL_SECONDS,
     );
     // Promote admin6 directly in isolated test DB
-    await testDb.handle.pool.query(`UPDATE users SET role = 'admin' WHERE id = $1`, [admin.user.id]);
+    await testDb.handle.pool.query(`UPDATE users SET role = 'admin' WHERE id = $1`, [
+      admin.user.id,
+    ]);
 
     const fanExact = await signupFan(
       testDb.handle.db,
@@ -274,16 +290,31 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
 
     // All three pick for Over 1 before ball 1
     expect(
-      (await postJson('/api/matches/demo/predictions', { innings: 1, over: 1, bucket: '11+' }, fanExact.token))
-        .status,
+      (
+        await postJson(
+          '/api/matches/demo/predictions',
+          { innings: 1, over: 1, bucket: '11+' },
+          fanExact.token,
+        )
+      ).status,
     ).toBe(201);
     expect(
-      (await postJson('/api/matches/demo/predictions', { innings: 1, over: 1, bucket: '6-10' }, fanAdj.token))
-        .status,
+      (
+        await postJson(
+          '/api/matches/demo/predictions',
+          { innings: 1, over: 1, bucket: '6-10' },
+          fanAdj.token,
+        )
+      ).status,
     ).toBe(201);
     expect(
-      (await postJson('/api/matches/demo/predictions', { innings: 1, over: 1, bucket: '0-5' }, fanMiss.token))
-        .status,
+      (
+        await postJson(
+          '/api/matches/demo/predictions',
+          { innings: 1, over: 1, bucket: '0-5' },
+          fanMiss.token,
+        )
+      ).status,
     ).toBe(201);
 
     const client1 = await openWsClient(0);
@@ -314,9 +345,24 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
 
       expect(lb1.entries).toEqual(lb2.entries);
       expect(lb1.entries).toHaveLength(3);
-      expect(lb1.entries[0]).toMatchObject({ name: 'Aarav Exact', points: 10, exactHits: 1, rank: 1 });
-      expect(lb1.entries[1]).toMatchObject({ name: 'Bhavna Adjacent', points: 3, exactHits: 0, rank: 2 });
-      expect(lb1.entries[2]).toMatchObject({ name: 'Chetan Miss', points: 0, exactHits: 0, rank: 3 });
+      expect(lb1.entries[0]).toMatchObject({
+        name: 'Aarav Exact',
+        points: 10,
+        exactHits: 1,
+        rank: 1,
+      });
+      expect(lb1.entries[1]).toMatchObject({
+        name: 'Bhavna Adjacent',
+        points: 3,
+        exactHits: 0,
+        rank: 2,
+      });
+      expect(lb1.entries[2]).toMatchObject({
+        name: 'Chetan Miss',
+        points: 0,
+        exactHits: 0,
+        rank: 3,
+      });
 
       // Duplicate settlement call must be 100% idempotent (0 rows updated)
       const dupOutcome = await testDb.handle.db.transaction((tx) =>
@@ -335,7 +381,12 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
 
       // Verify GET /api/matches/demo/predictions/me shows settled result + points
       const myPreds = await getJson<{
-        predictions: Array<{ over: number; status: string; actualRuns: number; pointsAwarded: number }>;
+        predictions: Array<{
+          over: number;
+          status: string;
+          actualRuns: number;
+          pointsAwarded: number;
+        }>;
       }>('/api/matches/demo/predictions/me', fanExact.token);
       expect(myPreds.status).toBe(200);
       expect(myPreds.data.predictions[0]).toMatchObject({
@@ -347,8 +398,13 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
 
       // Now place a prediction on Over 2, then take 10 wickets mid-over to end Innings 1 early -> Over 2 must be VOIDED!
       expect(
-        (await postJson('/api/matches/demo/predictions', { innings: 1, over: 2, bucket: '0-5' }, fanExact.token))
-          .status,
+        (
+          await postJson(
+            '/api/matches/demo/predictions',
+            { innings: 1, over: 2, bucket: '0-5' },
+            fanExact.token,
+          )
+        ).status,
       ).toBe(201);
 
       // Take 10 wickets on 5 legal balls of Over 2? Wait: 10 wickets need 10 balls (6 in Over 2 + 4 in Over 3),
@@ -358,14 +414,25 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
           matchId: DEMO_MATCH_ID,
           intervalMs: 2400,
           respectDueTime: false,
-          overrideOutcome: { runsBat: 0, runsExtra: 0, extraType: 'none', isWicket: true, wicketType: 'bowled' },
+          overrideOutcome: {
+            runsBat: 0,
+            runsExtra: 0,
+            extraType: 'none',
+            isWicket: true,
+            wicketType: 'bowled',
+          },
         });
       }
 
       // Over 3 is open (6 wickets down); Fan Exact predicts Over 3
       expect(
-        (await postJson('/api/matches/demo/predictions', { innings: 1, over: 3, bucket: '0-5' }, fanExact.token))
-          .status,
+        (
+          await postJson(
+            '/api/matches/demo/predictions',
+            { innings: 1, over: 3, bucket: '0-5' },
+            fanExact.token,
+          )
+        ).status,
       ).toBe(201);
 
       // 4 more wickets end Innings 1 mid-Over 3 (only 4 legal balls bowled in Over 3 -> incomplete over -> VOID!)
@@ -374,7 +441,13 @@ describe('Phase 06 · Predict and compete: serialization, scoring, settlement, v
           matchId: DEMO_MATCH_ID,
           intervalMs: 2400,
           respectDueTime: false,
-          overrideOutcome: { runsBat: 0, runsExtra: 0, extraType: 'none', isWicket: true, wicketType: 'bowled' },
+          overrideOutcome: {
+            runsBat: 0,
+            runsExtra: 0,
+            extraType: 'none',
+            isWicket: true,
+            wicketType: 'bowled',
+          },
         });
       }
 

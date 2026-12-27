@@ -1170,9 +1170,7 @@ export function App() {
                             >
                               Live
                             </button>
-                            {Array.from(
-                              new Set(ballFeed.map((b) => b.over)),
-                            )
+                            {Array.from(new Set(ballFeed.map((b) => b.over)))
                               .sort((a, b) => b - a)
                               .slice(0, 6)
                               .map((ov) => (
@@ -1215,7 +1213,8 @@ export function App() {
                           <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                             <span>
                               Historical view: showing Over {historicalOver} (live socket stays
-                              connected at seq #{streamStore?.lastContiguousSeq ?? demoMatch.lastSeq})
+                              connected at seq #
+                              {streamStore?.lastContiguousSeq ?? demoMatch.lastSeq})
                             </span>
                             <button
                               type="button"

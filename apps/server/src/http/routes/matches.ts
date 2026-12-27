@@ -321,7 +321,10 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
       const rawBefore = typeof req.query.before === 'string' ? req.query.before.trim() : '';
       const beforeDate = rawBefore ? new Date(rawBefore) : null;
       if (beforeDate && Number.isNaN(beforeDate.getTime())) {
-        throw new AppError('VALIDATION_ERROR', 'Query parameter "before" must be a valid ISO timestamp.');
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Query parameter "before" must be a valid ISO timestamp.',
+        );
       }
 
       const conditions = [

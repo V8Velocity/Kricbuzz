@@ -290,3 +290,50 @@ npm run dev
 2. **Chat moderation, validation polish & concurrency load tests (Phase 07)**: `ChatPanel` streams real signed-in messages with zero fake chat; abuse controls, spam throttling, and load tests land in Phase 07.
 3. **Async AI commentary & grounded Ask intelligence (Phases 08–09)**: `AskDrawer` calls `POST /api/matches/:id/ask` cleanly, currently backed by the Phase 02 deterministic placeholder while full grounded match-state RAG and async commentary worker patching arrive in Phases 08–09.
 4. **Background Web Push notifications & offline PWA caching (Phase 11)**: The header Bell popover currently powers live foreground wicket alerts and explicitly notes that background Web Push activates in Phase 11.
+
+---
+
+## Phases 06–12 · Full Product Completion, HA Reliability, PWA/Push/Voice & Release Audit — COMPLETE
+
+**Completed**: 2026-12-27  
+**Environment**: Windows (`win32 10.0.26300 x64`, Node.js v22.20.0, Docker PostgreSQL 16 `:5433`, Redis 7 `:6379`)
+
+### Summary of Completed Phases
+
+- **Phase 06 · Predict and Compete (`431f74e`)**:
+  - Serialized `POST /api/matches/:id/predictions` on the exact same PostgreSQL `FOR UPDATE` match lock as delivery writes (`apps/server/src/services/predictionService.ts`).
+  - Added exact (`+10`), adjacent (`+3`), and miss (`0`) bucket-index scoring (`packages/shared/src/cricket.ts`), idempotent atomic settlement & incomplete/unopened over voiding inside `deliveryService.ts`, `GET /api/matches/:id/predictions/me`, post-commit `leaderboard` broadcasts, and upgraded `PredictionPanel` with one-tap scoring rules, last settled result, and compact standings.
+- **Phase 07 · Fan Chat & AI Moderation (`270041c`)**:
+  - Created server-only multi-provider LLM adapter (`apps/server/src/lib/llmAdapter.ts`: `gemini`, `groq`, explicit `local_test`, and honest `none` fallback).
+  - Implemented fail-closed English/Hindi/Hinglish moderation (`apps/server/src/services/moderationService.ts`) catching obfuscated slurs, spam, and prompt injections (`HTTP 422`) while allowing cricket banter (`"that spell was deadly"`), failing closed (`HTTP 503 MODERATION_UNAVAILABLE`, `retryable: true`) on provider timeout/error, and protecting signup display names.
+  - Added `5 messages / 10 seconds / user / match` sliding-window rate limiting (`HTTP 429` + `Retry-After`), paginated `GET /api/matches/:id/chat?limit=&before=`, and quick cricket reactions + scroll-aware new-message counter in `ChatPanel`.
+- **Phase 08 · Grounded AI Commentary & Ask (`c7beb31`)**:
+  - Added async `CommentaryWorker` (`apps/server/src/worker/commentaryWorker.ts`) that processes `commentary_jobs` with constrained style selection, renders all player names and numbers strictly in code, persists `deliveries.commentary_text`, and broadcasts `type: "commentary"` patches keyed by `seq` without ever blocking live balls.
+  - Built grounded `askService.ts` with allowlisted intents, exact tie handling, 0-ball guard, invented-player & weather/future-winner refusals, and prompt-injection protection, paired with tappable evidence chips in `AskDrawer.tsx`.
+- **Phase 09 · Signature "What did I miss?" & Innings Highlights (`ecda867`)**:
+  - Built pure `buildMissedRecap` (`apps/web/src/lib/recap.ts`) distinguishing total deliveries vs legal balls, splitting across innings/editions, tracking `awayFromSeq` on offline/background transitions, adding a manual `"Last 12 balls recap"` button and scrubbable historical over timeline with one-tap `Back to live`.
+  - Built `highlightsService.ts` + `GET /api/matches/:id/highlights` generating and persisting exactly 3 grounded highlights in both English and Hinglish per innings, surviving refresh.
+- **Phase 10 · Two-Instance HA Reliability & 100k Scale Plan (`81f973c`)**:
+  - Built `OutboxReconcilerWorker` (`apps/server/src/worker/outboxDispatcher.ts`) retrying unpublished outbox rows and reconciling active hubs against PostgreSQL after pub/sub interruptions (including missed final events).
+  - Added non-sensitive `GET /api/metrics`, multi-stage production `Dockerfile`, `docker-compose.ha.yml` + `deploy/nginx-ha.conf`, and `docs/SCALE.md` (100,000-fan capacity estimates).
+- **Phase 11 · Offline Scorecard (PWA), Web Push & Voice Ask (`a4dddfe`)**:
+  - Added installable `manifest.webmanifest`, original SVG icon, app-shell-only `sw.js` (never caching `/api/` or tokens), and IndexedDB public scorecard cache (`apps/web/src/lib/offlineStore.ts`) with honest `Last updated` offline banner.
+  - Added server-side `/api/push/{vapid-public-key,subscribe}` routes (`apps/server/src/http/routes/push.ts`) and Voice Ask (`en-IN`/`hi-IN` editable transcript + optional `speechSynthesis` read-aloud) in `AskDrawer.tsx`.
+- **Phase 12 · Release, Load Test & Judge Walkthrough**:
+  - Added `scripts/load-test.ts` (`npm run load:test`), `scripts/verify-blackbox.ts` (`npm run verify:blackbox`), `render.yaml`, `docs/EVIDENCE.md`, `docs/DEMO.md`, and polished `README.md`.
+
+### Final Observed Verification Evidence (All Phases 01–12)
+
+| Check                                           | Command                                              | Observed Result                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Build, Typecheck & Lint                         | `npm run build && npm run typecheck && npm run lint` | **PASS** (0 errors, 0 warnings across `@krikbuzz/shared`, `@krikbuzz/server`, `@krikbuzz/web`)                                                                                                                                                                                                                |
+| Shared & Web Unit Tests                         | `npm run test:unit`                                  | **PASS** — `7` test files, **`20/20`** tests passed (`cricket`, `drafts`, `streamState`, `AnalysisPanel`, `api`, `recap`, `offlineStore`)                                                                                                                                                                     |
+| Full Server Integration Suite (`krikbuzz_test`) | `npm run test:server`                                | **PASS** — `10` test files, **`47/47`** tests passed across Phases 01, 02, 03, 04, 06, 07, 08, 09, 10 + pure reducer                                                                                                                                                                                          |
+| Independent Black-Box Evaluator Check           | `npm run verify:blackbox`                            | **PASS** — `11/11` contract endpoints + native `/ws` verified                                                                                                                                                                                                                                                 |
+| 60-Second 50-Client Native WS Load Test         | `npm run load:test`                                  | **PASS** — `60,000ms` duration, `50` clients (`10` disconnected & reconnected mid-run), `26` committed balls, **`1,300/1,300`** deliveries received, `0` missing, `0` dupes, `0` out-of-order, `p50=87ms`, `p95=260ms`, `p99=644ms`, **`max=650ms`** (`client-50`, `< 1000ms`), `clockRttUncertaintyMs=106ms` |
+| Responsive UI Audit (`320–1440px`)              | `npm run verify:ui`                                  | **PASS** — `overflowPx: 0`, `headerOverlapPx: 0`, `statusText: "Live"`, local Barlow Condensed + Inter loaded, `heroImageLoaded: true`                                                                                                                                                                        |
+
+### Remaining Risks & Deployment Notes
+
+1. **Hosted Deployment & GitHub Push**: All local commits (`6e36a9b` -> Phase 12) are ready on `main`; pushing to GitHub and deploying via `render.yaml` / Docker awaits user credentials and authorization.
+2. **Optional Live Keys**: Live Gemini/Groq AI (`LLM_PROVIDER`, `LLM_API_KEY`) and background Web Push (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`) require environment secrets configured on the hosting platform; without them, clearly labelled deterministic/foreground fallbacks operate cleanly.

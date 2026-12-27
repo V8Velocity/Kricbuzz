@@ -93,7 +93,9 @@ export function classifyAskIntentDeterministic(
     /(?:[Hh]ow many runs\s+(?:did|has)|[Hh]ow (?:is|did)|[Ss]tats?\s+(?:for|of)|[Rr]uns?\s+(?:by|of|for))\s+([A-Z][a-zA-Z.\s]{2,30})/,
   );
   if (playerAskMatch && playerAskMatch[1]) {
-    const candidate = playerAskMatch[1].replace(/\b(score|scored|playing|doing|today)\b/gi, '').trim();
+    const candidate = playerAskMatch[1]
+      .replace(/\b(score|scored|playing|doing|today)\b/gi, '')
+      .trim();
     if (candidate.length >= 2) {
       return { intent: 'player_stats', playerQuery: candidate };
     }
@@ -133,7 +135,10 @@ export async function answerMatchQuestion(params: {
       asOfSeq,
       source: 'refusal',
       evidence: [
-        { kind: 'match', label: `${match.title} · Edition ${match.currentEdition} · Seq ${asOfSeq}` },
+        {
+          kind: 'match',
+          label: `${match.title} · Edition ${match.currentEdition} · Seq ${asOfSeq}`,
+        },
       ],
     });
   }
@@ -190,7 +195,10 @@ export async function answerMatchQuestion(params: {
       asOfSeq,
       source: 'refusal',
       evidence: [
-        { kind: 'match', label: `${match.title} · Edition ${match.currentEdition} · Seq ${asOfSeq}` },
+        {
+          kind: 'match',
+          label: `${match.title} · Edition ${match.currentEdition} · Seq ${asOfSeq}`,
+        },
       ],
     });
   }
@@ -301,7 +309,12 @@ export async function answerMatchQuestion(params: {
       const totalFours = activeInningsRow.scorecard.batting.reduce((s, b) => s + b.fours, 0);
       const totalSixes = activeInningsRow.scorecard.batting.reduce((s, b) => s + b.sixes, 0);
       const recentBoundaries = await db
-        .select({ seq: deliveries.seq, over: deliveries.over, ballInOver: deliveries.ballInOver, boundaryType: deliveries.boundaryType })
+        .select({
+          seq: deliveries.seq,
+          over: deliveries.over,
+          ballInOver: deliveries.ballInOver,
+          boundaryType: deliveries.boundaryType,
+        })
         .from(deliveries)
         .where(
           and(
@@ -442,7 +455,9 @@ export async function answerMatchQuestion(params: {
           answer: `As of seq #${asOfSeq}, ${player.name} has not yet batted or bowled in Innings ${match.currentInnings}.`,
           asOfSeq,
           source: responseSource,
-          evidence: [{ kind: 'scorecard', label: `${player.name} · Scorecard`, playerId: player.id }],
+          evidence: [
+            { kind: 'scorecard', label: `${player.name} · Scorecard`, playerId: player.id },
+          ],
         });
       }
 

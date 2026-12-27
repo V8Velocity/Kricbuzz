@@ -1,9 +1,5 @@
 import { and, asc, eq } from 'drizzle-orm';
-import {
-  formatCompletedOvers,
-  WsSummaryEventSchema,
-  type WsSummaryEvent,
-} from '@krikbuzz/shared';
+import { formatCompletedOvers, WsSummaryEventSchema, type WsSummaryEvent } from '@krikbuzz/shared';
 
 type HighlightItem = WsSummaryEvent['items'][number];
 import type { AppDatabase } from '../db/client.js';
@@ -86,8 +82,14 @@ export async function generateAndStoreInningsHighlights(params: {
     .filter((b) => b.legalBalls > 0)
     .sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded)[0];
 
-  const boundarySeqs = innDeliveries.filter((d) => d.isBoundary).slice(-3).map((d) => d.seq);
-  const wicketSeqs = innDeliveries.filter((d) => d.isWicket).slice(-3).map((d) => d.seq);
+  const boundarySeqs = innDeliveries
+    .filter((d) => d.isBoundary)
+    .slice(-3)
+    .map((d) => d.seq);
+  const wicketSeqs = innDeliveries
+    .filter((d) => d.isWicket)
+    .slice(-3)
+    .map((d) => d.seq);
   const fallbackSeqs = finalSeq > 0 ? [finalSeq] : [];
 
   const enItems: HighlightItem[] = [

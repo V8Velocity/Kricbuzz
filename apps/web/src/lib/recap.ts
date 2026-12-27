@@ -63,9 +63,7 @@ export function buildMissedRecap(
   fromSeq: number,
   mode: 'missed' | 'manual_last_12' = 'missed',
 ): MissedRecap | null {
-  const missed = [...balls]
-    .filter((b) => b.seq > fromSeq)
-    .sort((a, b) => a.seq - b.seq);
+  const missed = [...balls].filter((b) => b.seq > fromSeq).sort((a, b) => a.seq - b.seq);
 
   if (missed.length === 0) {
     return null;

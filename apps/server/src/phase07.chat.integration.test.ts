@@ -72,7 +72,10 @@ async function openChatSocket(wsBaseUrl: string) {
         return Promise.resolve(existing);
       }
       return new Promise<WsChatEvent>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Timed out waiting for WS chat')), timeoutMs);
+        const timer = setTimeout(
+          () => reject(new Error('Timed out waiting for WS chat')),
+          timeoutMs,
+        );
         waiters.push({
           pred,
           resolve: (ev) => {

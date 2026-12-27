@@ -85,8 +85,7 @@ export function WhatDidIMissCard({
 export function InningsHighlightsCard({ summaries }: { summaries: WsSummaryEvent[] }) {
   const [lang, setLang] = useState<'en' | 'hinglish'>('en');
 
-  const activeSummary =
-    summaries.find((s) => s.language === lang) ?? summaries[0] ?? null;
+  const activeSummary = summaries.find((s) => s.language === lang) ?? summaries[0] ?? null;
 
   if (!activeSummary) {
     return null;

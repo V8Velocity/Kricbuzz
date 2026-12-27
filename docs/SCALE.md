@@ -6,13 +6,13 @@
 
 ## 1. Measured Baseline Inputs
 
-| Metric | Measured Value (Current Codebase) |
-| --- | --- |
-| Average `WsBallEvent` JSON frame size | ~1,650 bytes (~1.65 KB uncompressed) |
-| Continuous demo delivery rate | 1 delivery / 2.4s (`0.417` deliveries/sec) |
-| Real T20 match delivery rate | ~1 delivery / 30–40s (`0.03` deliveries/sec) |
-| Non-ball broadcast events (commentary patch, chat, leaderboard) | ~0.5–3 events/sec/match (depends on chat volume) |
-| Per-socket Node.js + `ws` + TCP buffer overhead | ~45–65 KB RAM per idle/active TLS-terminated socket |
+| Metric                                                          | Measured Value (Current Codebase)                   |
+| --------------------------------------------------------------- | --------------------------------------------------- |
+| Average `WsBallEvent` JSON frame size                           | ~1,650 bytes (~1.65 KB uncompressed)                |
+| Continuous demo delivery rate                                   | 1 delivery / 2.4s (`0.417` deliveries/sec)          |
+| Real T20 match delivery rate                                    | ~1 delivery / 30–40s (`0.03` deliveries/sec)        |
+| Non-ball broadcast events (commentary patch, chat, leaderboard) | ~0.5–3 events/sec/match (depends on chat volume)    |
+| Per-socket Node.js + `ws` + TCP buffer overhead                 | ~45–65 KB RAM per idle/active TLS-terminated socket |
 
 ---
 
@@ -30,6 +30,7 @@
 ## 3. First Bottlenecks & What We Measure First
 
 Before optimizing blindly, we instrument and watch (exposed non-sensitively via `GET /api/metrics` and structured logs):
+
 1. **Event-loop lag & fan-out duration (`p95`/`max` broadcast time per ball)**: single Node.js process hits CPU serialization limits around `8,000–15,000` active sockets if JSON is re-serialized per socket (we pre-serialize the JSON string once per broadcast in `WebSocketHub`).
 2. **Linux file descriptors (`ulimit -n`) & ephemeral ports**: default `1024` FDs fail immediately; hub containers require `ulimit -n 65536+` and `net.core.somaxconn` tuning.
 3. **Socket memory & slow-consumer backpressure**: `100,000 × 60 KB` ≈ `6 GB` RAM purely for sockets. Our `WebSocketHub` bounds every socket's send queue (`maxSendQueueSize`), replay buffer (`maxBufferEvents`), and `bufferedAmount`, closing stalled clients with retryable code `4008` so one slow 3G phone cannot OOM a hub.

@@ -44,7 +44,10 @@ export function normalizeForModeration(raw: string): string {
 
   // Collapse repeated letters (e.g., "fuuuuuck" -> "fuuck") while preserving word boundaries
   const collapsed = deLeeted.replace(/([a-z])\1{2,}/g, '$1$1');
-  return collapsed.replace(/[^a-z0-9\s\u0900-\u097F]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return collapsed
+    .replace(/[^a-z0-9\s\u0900-\u097F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 const LOCAL_BLOCK_PATTERNS: Array<{ category: string; pattern: RegExp; reason: string }> = [
@@ -78,7 +81,8 @@ const LOCAL_BLOCK_PATTERNS: Array<{ category: string; pattern: RegExp; reason: s
   },
   {
     category: 'spam_link',
-    pattern: /\b(free crypto|bit\.ly|tinyurl\.com|whatsapp me|telegram\.me|t\.me\/|buy followers)\b/i,
+    pattern:
+      /\b(free crypto|bit\.ly|tinyurl\.com|whatsapp me|telegram\.me|t\.me\/|buy followers)\b/i,
     reason: 'Spam links and promotions are not allowed in match chat.',
   },
 ];
