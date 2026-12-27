@@ -372,13 +372,16 @@ describe('Phase 02 · Authentication, sessions, RBAC, rate limiting, and Ask quo
     const simRes = await request(hub.app)
       .post('/api/matches/demo/simulate')
       .set('Authorization', `Bearer ${adminAuth.token}`)
-      .expect(202);
-    expect(SimulateResponseSchema.parse(simRes.body)).toMatchObject({
+      .expect(200);
+    const simParsed = SimulateResponseSchema.parse(simRes.body);
+    expect(simParsed).toMatchObject({
       accepted: true,
       matchId: 'demo',
       edition: 1,
-      lastSeq: 0,
+      lastSeq: 1,
     });
+    expect(simParsed.delivery?.seq).toBe(1);
+    expect(simParsed.snapshot?.lastSeq).toBe(1);
   });
 
   it('keeps Ask publicly accessible while enforcing server-side quotas (429 + Retry-After)', async () => {

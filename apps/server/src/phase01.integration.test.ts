@@ -391,11 +391,12 @@ describe('Phase 01 · Foundation, migrations, seed, HTTP and native WebSocket co
     const report = await worker.tick();
     expect(report).toMatchObject({
       matchFound: true,
+      advanced: true,
       matchId: 'demo',
       edition: 1,
       innings: 1,
-      lastSeq: 0,
-      phaseStatus: 'foundation_standby',
+      lastSeq: 1,
+      phaseStatus: 'active',
     });
   });
 });

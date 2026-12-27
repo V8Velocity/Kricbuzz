@@ -14,12 +14,14 @@ import {
   LeaderboardResponseSchema,
   MatchDetailResponseSchema,
   MatchesListResponseSchema,
+  SimulateRequestSchema,
   SimulateResponseSchema,
 } from '@krikbuzz/shared';
 import type { ServerEnv } from '../../config/env.js';
 import type { AppDatabase } from '../../db/client.js';
 import { chatMessages, deliveries, predictions, users } from '../../db/schema.js';
 import type { RedisHandle } from '../../lib/redis.js';
+import { advanceMatchDelivery } from '../../services/deliveryService.js';
 import { getMatchById, listMatches } from '../../services/matchService.js';
 import {
   createOptionalAuthMiddleware,
@@ -397,7 +399,7 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
     },
   );
 
-  // --- Admin-Only Endpoint ---
+  // --- Admin-Only Endpoint (uses the exact same serialized transactional write path as SimulatorWorker) ---
 
   router.post(
     '/matches/:id/simulate',
@@ -406,21 +408,36 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
     async (req, res, next) => {
       try {
         const matchId = readMatchId(req.params.id);
+        const body = SimulateRequestSchema.parse(
+          req.body && Object.keys(req.body as Record<string, unknown>).length > 0
+            ? req.body
+            : undefined,
+        );
 
-        const match = await getMatchById(db, matchId);
-        if (!match) {
+        const result = await advanceMatchDelivery(db, {
+          matchId,
+          intervalMs: env.SIMULATOR_INTERVAL_MS,
+          respectDueTime: false,
+          overrideOutcome: body?.outcome,
+        });
+
+        if (result.status === 'not_found') {
           throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+        }
+        if (result.status !== 'advanced') {
+          throw new AppError('CONFLICT', 'Unable to advance simulation tick.');
         }
 
         const payload = SimulateResponseSchema.parse({
           accepted: true,
-          matchId: match.id,
-          edition: match.currentEdition,
-          lastSeq: match.lastSeq,
-          message:
-            'Admin simulate request authorized. Deterministic delivery execution activates in Phase 03.',
+          matchId: result.matchId,
+          edition: result.edition,
+          lastSeq: result.lastSeq,
+          delivery: result.delivery,
+          snapshot: result.snapshot,
+          message: `Simulated seq ${result.lastSeq} (${result.delivery.outcome.outcomeCode}).`,
         });
-        res.status(202).json(payload);
+        res.status(200).json(payload);
       } catch (err) {
         next(err);
       }

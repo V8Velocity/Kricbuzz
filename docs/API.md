@@ -57,6 +57,28 @@ This document is the authoritative HTTP and WebSocket contract for Krikbuzz Live
 }
 ```
 
+### 5. Documented Cricket Scoring & Dismissal Rules (Phase 03)
+
+- **Legal vs Illegal Deliveries**:
+  - `none` (normal ball), `bye`, and `leg_bye` advance `legalBalls` (+1) and bowler `legalBalls` (+1).
+  - `wide` and `no_ball` add extra runs without advancing `legalBalls` or bowler `legalBalls`.
+  - Under ICC rules, `no_ball` counts as a ball faced by the batter and runs off the bat count toward batter totals/boundaries; `wide` does not count as a ball faced.
+  - `bye` and `leg_bye` count toward team runs and over runs, but do **not** count toward bowler `runsConceded` (so a 6-legal-ball over with only byes/dots is still a maiden).
+- **Free Hit Progression**:
+  - Any `no_ball` sets `freeHit = true` for the next delivery.
+  - A `wide` or `no_ball` bowled on a free hit carries `freeHit = true` forward until a legal delivery is bowled.
+- **Supported Dismissals & Legality**:
+  - `bowled`, `caught`, `lbw`: legal `none` delivery only; **disallowed** on wides, no-balls, and free hits; bowler credited with wicket.
+  - `stumped`: allowed on `none` or `wide`; **disallowed** on no-balls and free hits; bowler credited with wicket.
+  - `run_out`: allowed on **any** delivery (including wides, no-balls, byes, leg-byes, and free hits); bowler is **not** credited with the wicket.
+- **Strike & Over Completion**:
+  - Odd runs completed swap striker/non-striker; completing the 6th legal ball swaps ends again (so an over ending on an odd run keeps the same batter on strike for Over `N+1`).
+  - Bowlers rotate deterministically without bowling consecutive overs and respecting the T20 4-over (`24` legal balls) cap.
+- **Innings & Edition Transitions**:
+  - Innings ends at 10 wickets, 120 legal balls (`20.0 ov`), or when the chasing team reaches `target = innings1.runs + 1`.
+  - Ties (`innings2.runs === target - 1` at innings end) are recorded with `winnerTeamCode: null`.
+  - Simulation match `demo` automatically opens `edition = currentEdition + 1` on the next scheduled tick without ever resetting `seq`, keeping all historic deliveries queryable.
+
 ---
 
 ## Standard Error Envelope
@@ -335,12 +357,12 @@ Security guarantees:
 | Method & Path                            | Access                   | Notes                                                                                                   |
 | ---------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`, `/api/matches`, `:id` | Public                   | Live public reads                                                                                       |
-| `GET /api/matches/:id/balls?since=<seq>` | Public                   | Ascending `deliveries` where `seq > since` (full simulator writes arrive in Phase 03)                   |
+| `GET /api/matches/:id/balls?since=<seq>` | Public                   | Ascending `deliveries` where `seq > since` across all innings and editions (live in Phase 03)           |
 | `GET /api/matches/:id/leaderboard`       | Public                   | Settled edition standings, never exposes emails (settlement arrives in Phase 06)                        |
 | `GET /api/matches/:id/chat`              | Public                   | Recent approved messages, never exposes emails (cursor pagination & moderation arrive in Phase 07)      |
 | `POST /api/matches/:id/predictions`      | `fan` or `admin` Bearer  | Validates open server `nextPrediction` & edition; `401` anonymous (match-lock & settlement in Phase 06) |
 | `POST /api/matches/:id/chat`             | `fan` or `admin` Bearer  | `401` anonymous (5-in-10s sliding window + AI moderation + WS broadcast arrive in Phase 07)             |
-| `POST /api/matches/:id/simulate`         | `admin` Bearer only      | `401` anonymous, `403` fan, `202` admin (deterministic delivery write path arrives in Phase 03)         |
+| `POST /api/matches/:id/simulate`         | `admin` Bearer only      | `401` anonymous, `403` fan, `200` admin — shares the locked serialized write path with SimulatorWorker  |
 | `POST /api/matches/:id/ask`              | Public (quota-protected) | No auth wall; sliding-window quota per user/IP (`429` + `Retry-After`); full LLM intent router Phase 08 |
 
 ---

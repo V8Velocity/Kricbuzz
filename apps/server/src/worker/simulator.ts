@@ -1,12 +1,14 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { loadEnv } from '../config/env.js';
 import { createDatabase, type AppDatabase } from '../db/client.js';
-import { matches } from '../db/schema.js';
 import { createLogger } from '../lib/logger.js';
 import { createRedisHandle, type RedisHandle } from '../lib/redis.js';
+import {
+  advanceMatchDelivery,
+  type DeliveryTransactionHooks,
+} from '../services/deliveryService.js';
 
 export interface SimulatorWorkerOptions {
   db: AppDatabase;
@@ -15,80 +17,103 @@ export interface SimulatorWorkerOptions {
   matchId: string;
   intervalMs: number;
   heartbeatMs: number;
+  hooks?: DeliveryTransactionHooks;
 }
 
 export interface SimulatorTickReport {
   matchFound: boolean;
+  advanced: boolean;
   matchId: string;
   edition: number | null;
   innings: number | null;
   lastSeq: number | null;
+  nextDueAt: Date | null;
   redisReachable: boolean;
-  phaseStatus: 'foundation_standby';
+  phaseStatus: 'active';
 }
 
 /**
- * Independently runnable simulator worker process.
+ * Always-running independent simulator worker process.
  *
- * Phase 01 establishes process isolation, PostgreSQL/Redis connectivity, and durable match inspection.
- * Phase 03 plugs the deterministic cricket scoring reducer, transactional delivery writes, and lock-guarded
- * next_due_at loop directly into tick().
+ * Uses PostgreSQL row-level locks (FOR UPDATE) + persisted next_due_at checks via
+ * advanceMatchDelivery() so starting multiple worker replicas never double-advances a tick,
+ * and restarting resumes seamlessly from the last committed seq and snapshot.
  */
 export class SimulatorWorker {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private inFlight = false;
 
   constructor(private readonly options: SimulatorWorkerOptions) {}
 
-  public async tick(): Promise<SimulatorTickReport> {
-    const [row] = await this.options.db
-      .select({
-        id: matches.id,
-        currentEdition: matches.currentEdition,
-        currentInnings: matches.currentInnings,
-        lastSeq: matches.lastSeq,
-      })
-      .from(matches)
-      .where(eq(matches.id, this.options.matchId))
-      .limit(1);
+  public async tick(tickOptions?: { force?: boolean; now?: Date }): Promise<SimulatorTickReport> {
+    const result = await advanceMatchDelivery(this.options.db, {
+      matchId: this.options.matchId,
+      intervalMs: this.options.intervalMs,
+      respectDueTime: !(tickOptions?.force ?? false),
+      hooks: this.options.hooks,
+      now: tickOptions?.now,
+    });
 
-    const redisReachable = await this.options.redis.ping();
-
-    if (!row) {
+    if (result.status === 'not_found') {
+      const redisReachable = await this.options.redis.ping();
       this.options.logger.warn(
         { matchId: this.options.matchId, redisReachable },
         'Simulator target match not found in database (run npm run db:seed)',
       );
       return {
         matchFound: false,
+        advanced: false,
         matchId: this.options.matchId,
         edition: null,
         innings: null,
         lastSeq: null,
+        nextDueAt: null,
         redisReachable,
-        phaseStatus: 'foundation_standby',
+        phaseStatus: 'active',
       };
     }
 
-    const report: SimulatorTickReport = {
-      matchFound: true,
-      matchId: row.id,
-      edition: row.currentEdition,
-      innings: row.currentInnings,
-      lastSeq: row.lastSeq,
-      redisReachable,
-      phaseStatus: 'foundation_standby',
-    };
+    if (result.status === 'not_due') {
+      return {
+        matchFound: true,
+        advanced: false,
+        matchId: result.matchId,
+        edition: result.edition,
+        innings: result.innings,
+        lastSeq: result.lastSeq,
+        nextDueAt: result.nextDueAt,
+        redisReachable: this.options.redis.client.status === 'ready',
+        phaseStatus: 'active',
+      };
+    }
 
     this.options.logger.info(
       {
-        ...report,
-        configuredDeliveryIntervalMs: this.options.intervalMs,
+        matchId: result.matchId,
+        seq: result.lastSeq,
+        edition: result.edition,
+        innings: result.innings,
+        over: result.delivery.over,
+        ballInOver: result.delivery.ballInOver,
+        outcome: result.delivery.outcome.outcomeCode,
+        score: `${result.snapshot.battingTeamCode} ${result.snapshot.score.runs}/${result.snapshot.score.wickets} (${result.snapshot.score.oversDisplay})`,
+        nextDueAt: result.nextDueAt.toISOString(),
       },
-      'Simulator worker heartbeat (Phase 01 foundation standby; delivery engine activates in Phase 03)',
+      'Simulator committed delivery',
     );
 
-    return report;
+    return {
+      matchFound: true,
+      advanced: true,
+      matchId: result.matchId,
+      edition: result.edition,
+      innings: result.innings,
+      lastSeq: result.lastSeq,
+      nextDueAt: result.nextDueAt,
+      redisReachable: this.options.redis.client.status === 'ready',
+      phaseStatus: 'active',
+    };
   }
 
   public async start(): Promise<void> {
@@ -96,23 +121,60 @@ export class SimulatorWorker {
       return;
     }
     this.running = true;
-    await this.tick();
+    const redisReachable = await this.options.redis.ping();
+    this.options.logger.info(
+      {
+        matchId: this.options.matchId,
+        intervalMs: this.options.intervalMs,
+        redisReachable,
+      },
+      'Simulator worker started',
+    );
 
-    this.timer = setInterval(() => {
-      void this.tick().catch((err) => {
-        this.options.logger.error(
-          { err: err instanceof Error ? err.message : String(err) },
-          'Simulator worker tick failed',
-        );
-      });
-    }, this.options.heartbeatMs);
+    await this.runLoopIteration();
   }
 
   public stop(): void {
     this.running = false;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
+    }
+  }
+
+  private scheduleNext(delayMs: number): void {
+    if (!this.running) {
+      return;
+    }
+    const clampedDelay = Math.max(50, Math.min(this.options.intervalMs, Math.round(delayMs)));
+    this.timer = setTimeout(() => {
+      void this.runLoopIteration();
+    }, clampedDelay);
+  }
+
+  private async runLoopIteration(): Promise<void> {
+    if (!this.running || this.inFlight) {
+      return;
+    }
+    this.inFlight = true;
+    let nextDelay = this.options.intervalMs;
+
+    try {
+      const report = await this.tick();
+      if (!report.matchFound) {
+        nextDelay = this.options.heartbeatMs;
+      } else if (report.nextDueAt) {
+        nextDelay = Math.max(50, report.nextDueAt.getTime() - Date.now());
+      }
+    } catch (err) {
+      this.options.logger.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        'Simulator worker iteration failed',
+      );
+      nextDelay = Math.min(this.options.intervalMs, 1000);
+    } finally {
+      this.inFlight = false;
+      this.scheduleNext(nextDelay);
     }
   }
 }
@@ -136,6 +198,7 @@ if (isMainModule) {
   });
 
   const runOnce = process.argv.includes('--once');
+  const force = process.argv.includes('--force');
 
   const cleanup = async () => {
     worker.stop();
@@ -144,8 +207,9 @@ if (isMainModule) {
   };
 
   if (runOnce) {
-    worker
-      .tick()
+    redisHandle
+      .ping()
+      .then(() => worker.tick({ force }))
       .then(async (report) => {
         await cleanup();
         process.exit(report.matchFound ? 0 : 1);

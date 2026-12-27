@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import { DeliverySchema, MatchSummarySchema, PredictionBucketSchema } from './cricket.js';
+import {
+  DeliverySchema,
+  ExtraTypeSchema,
+  MatchSnapshotSchema,
+  MatchSummarySchema,
+  PredictionBucketSchema,
+  WicketTypeSchema,
+} from './cricket.js';
 
 export const HealthResponseSchema = z.object({
   status: z.literal('ok'),
@@ -130,11 +137,30 @@ export const CreateChatResponseSchema = z.object({
 });
 export type CreateChatResponse = z.infer<typeof CreateChatResponseSchema>;
 
+export const SimulateDeliveryOverrideSchema = z.object({
+  runsBat: z.number().int().min(0).max(6).default(0),
+  runsExtra: z.number().int().min(0).max(5).default(0),
+  extraType: ExtraTypeSchema.default('none'),
+  isWicket: z.boolean().default(false),
+  wicketType: WicketTypeSchema.nullable().optional(),
+  dismissedEnd: z.enum(['striker', 'non_striker']).optional(),
+});
+export type SimulateDeliveryOverride = z.infer<typeof SimulateDeliveryOverrideSchema>;
+
+export const SimulateRequestSchema = z
+  .object({
+    outcome: SimulateDeliveryOverrideSchema.optional(),
+  })
+  .optional();
+export type SimulateRequest = z.infer<typeof SimulateRequestSchema>;
+
 export const SimulateResponseSchema = z.object({
   accepted: z.boolean(),
   matchId: z.string().min(1),
   edition: z.number().int().min(1),
   lastSeq: z.number().int().min(0),
+  delivery: DeliverySchema.optional(),
+  snapshot: MatchSnapshotSchema.optional(),
   message: z.string().min(1),
 });
 export type SimulateResponse = z.infer<typeof SimulateResponseSchema>;
