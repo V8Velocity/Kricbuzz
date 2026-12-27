@@ -36,6 +36,11 @@ export const AuthResponseSchema = z.object({
 });
 export type AuthResponse = z.infer<typeof AuthResponseSchema>;
 
+export const AuthMeResponseSchema = z.object({
+  user: SanitizedUserSchema,
+});
+export type AuthMeResponse = z.infer<typeof AuthMeResponseSchema>;
+
 export const MatchesListResponseSchema = z.object({
   matches: z.array(MatchSummarySchema),
 });
@@ -63,6 +68,24 @@ export const CreatePredictionRequestSchema = z.object({
   edition: z.number().int().min(1).optional(),
 });
 export type CreatePredictionRequest = z.infer<typeof CreatePredictionRequestSchema>;
+
+export const PredictionRecordSchema = z.object({
+  id: z.string().uuid(),
+  matchId: z.string().min(1),
+  edition: z.number().int().min(1),
+  innings: z.number().int().min(1).max(2),
+  over: z.number().int().min(1).max(20),
+  bucket: PredictionBucketSchema,
+  status: z.enum(['pending', 'settled', 'void']),
+  pointsAwarded: z.number().int().nullable(),
+  createdAt: z.string().datetime(),
+});
+export type PredictionRecord = z.infer<typeof PredictionRecordSchema>;
+
+export const CreatePredictionResponseSchema = z.object({
+  prediction: PredictionRecordSchema,
+});
+export type CreatePredictionResponse = z.infer<typeof CreatePredictionResponseSchema>;
 
 export const LeaderboardEntrySchema = z.object({
   rank: z.number().int().min(1),
@@ -95,6 +118,26 @@ export const ChatMessageSchema = z.object({
   createdAt: z.string().datetime(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
+
+export const ChatListResponseSchema = z.object({
+  matchId: z.string().min(1),
+  messages: z.array(ChatMessageSchema),
+});
+export type ChatListResponse = z.infer<typeof ChatListResponseSchema>;
+
+export const CreateChatResponseSchema = z.object({
+  message: ChatMessageSchema,
+});
+export type CreateChatResponse = z.infer<typeof CreateChatResponseSchema>;
+
+export const SimulateResponseSchema = z.object({
+  accepted: z.boolean(),
+  matchId: z.string().min(1),
+  edition: z.number().int().min(1),
+  lastSeq: z.number().int().min(0),
+  message: z.string().min(1),
+});
+export type SimulateResponse = z.infer<typeof SimulateResponseSchema>;
 
 export const AskRequestSchema = z.object({
   question: z.string().trim().min(1).max(300),

@@ -27,11 +27,15 @@ npm run dev
 
 Open `http://127.0.0.1:5173` — Vite proxies both `/api/*` (HTTP) and `/ws` (native WebSocket) through one origin to the Node hub at `http://127.0.0.1:4000`.
 
-### Individual Services
+### Individual Services & Admin CLI
 
 - Hub (HTTP + native WS `/ws`): `npm run dev:server`
 - Independent simulator worker: `npm run dev:worker`
 - Web frontend (Vite): `npm run dev:web`
+- Provision or promote an admin (server-side only, zero hard-coded credentials):
+  ```bash
+  npm run admin:provision -- --email ops@example.com --name "Match Ops" --password "<strong-password>"
+  ```
 
 ## Verification Commands
 

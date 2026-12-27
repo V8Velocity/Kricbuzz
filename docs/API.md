@@ -74,21 +74,22 @@ All error responses return a consistent JSON structure:
 }
 ```
 
-| Error Code                 | HTTP Status | Meaning                                                                             |
-| -------------------------- | ----------- | ----------------------------------------------------------------------------------- |
-| `VALIDATION_ERROR`         | `400`       | Invalid query parameters, JSON syntax, or body schema                               |
-| `UNAUTHORIZED`             | `401`       | Missing, invalid, expired, or revoked Bearer token                                  |
-| `FORBIDDEN`                | `403`       | Authenticated user lacks required role (e.g., non-admin calling simulate)           |
-| `NOT_FOUND`                | `404`       | Match, route, or resource does not exist                                            |
-| `CONFLICT`                 | `409`       | Duplicate unique resource (e.g., existing email)                                    |
-| `PREDICTION_CLOSED`        | `409`       | Target over has already started or is not the next eligible over                    |
-| `PREDICTION_STALE_EDITION` | `409`       | Submitted edition no longer matches active match edition                            |
-| `PREDICTION_DUPLICATE`     | `409`       | User already locked a prediction for `(match, edition, innings, over)`              |
-| `MODERATION_BLOCKED`       | `422`       | Chat or display content rejected by moderation                                      |
-| `RATE_LIMITED`             | `429`       | Sliding-window rate limit exceeded (includes `Retry-After` header)                  |
-| `MODERATION_UNAVAILABLE`   | `503`       | Moderation provider timed out/failed (retryable; never publishes unchecked content) |
-| `SERVICE_UNAVAILABLE`      | `503`       | Upstream dependency temporarily unavailable                                         |
-| `INTERNAL_ERROR`           | `500`       | Unexpected server failure                                                           |
+| Error Code                 | HTTP Status | Meaning                                                                                  |
+| -------------------------- | ----------- | ---------------------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`         | `400`       | Invalid query parameters, JSON syntax, or body schema                                    |
+| `UNAUTHORIZED`             | `401`       | Missing, invalid, expired, or revoked Bearer token                                       |
+| `FORBIDDEN`                | `403`       | Authenticated user lacks required role (e.g., non-admin calling simulate)                |
+| `NOT_FOUND`                | `404`       | Match, route, or resource does not exist                                                 |
+| `CONFLICT`                 | `409`       | Duplicate unique resource (e.g., existing email)                                         |
+| `PREDICTION_CLOSED`        | `409`       | Target over has already started or is not the next eligible over                         |
+| `PREDICTION_STALE_EDITION` | `409`       | Submitted edition no longer matches active match edition                                 |
+| `PREDICTION_DUPLICATE`     | `409`       | User already locked a prediction for `(match, edition, innings, over)`                   |
+| `PAYLOAD_TOO_LARGE`        | `413`       | Request body exceeds server JSON size limit (`8kb` on `/api/auth/*`, `32kb` on `/api/*`) |
+| `MODERATION_BLOCKED`       | `422`       | Chat or display content rejected by moderation                                           |
+| `RATE_LIMITED`             | `429`       | Sliding-window rate limit or quota exceeded (includes `Retry-After` header)              |
+| `MODERATION_UNAVAILABLE`   | `503`       | Moderation provider timed out/failed (retryable; never publishes unchecked content)      |
+| `SERVICE_UNAVAILABLE`      | `503`       | Upstream dependency temporarily unavailable                                              |
+| `INTERNAL_ERROR`           | `500`       | Unexpected server failure                                                                |
 
 ---
 
@@ -280,22 +281,79 @@ Returns a single match by ID.
 
 ---
 
-### Scheduled Contract Endpoints (Phases 02–09)
+### Implemented in Phase 02 (Authentication, Sessions & RBAC)
 
-The schemas and error types for these routes are defined in `packages/shared` now so all phases implement one unified contract:
+Security guarantees:
 
-| Method & Path                            | Phase    | Auth                     | Request / Query                               | Response                                                                     |
-| ---------------------------------------- | -------- | ------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------- |
-| `POST /api/auth/signup`                  | Phase 02 | Public                   | `{ "email", "password", "name" }`             | `201 { "token", "user": { "id", "name", "email", "role": "fan" } }`          |
-| `POST /api/auth/login`                   | Phase 02 | Public                   | `{ "email", "password" }`                     | `200 { "token", "user": { "id", "name", "email", "role" } }`                 |
-| `POST /api/auth/logout`                  | Phase 02 | Bearer                   | —                                             | `204 No Content`                                                             |
-| `GET /api/matches/:id/balls?since=<seq>` | Phase 03 | Public                   | Query `since` (int >= 0, default 0)           | `200 { "balls": Delivery[] }` (all `seq > since`, ascending)                 |
-| `POST /api/matches/:id/simulate`         | Phase 03 | Admin Bearer             | Optional control payload                      | `200` / `201` committed delivery & snapshot                                  |
-| `POST /api/matches/:id/predictions`      | Phase 06 | Fan/Admin Bearer         | `{ "innings", "over", "bucket", "edition"? }` | `201` created prediction (`bucket` in `"0-5" \| "6-10" \| "11+"`)            |
-| `GET /api/matches/:id/leaderboard`       | Phase 06 | Public                   | Optional `edition`                            | `200 { "matchId", "edition", "entries": [...] }`                             |
-| `GET /api/matches/:id/chat`              | Phase 07 | Public                   | Cursor pagination (`before`, `limit`)         | `200 { "messages": ChatMessage[], "nextCursor" }`                            |
-| `POST /api/matches/:id/chat`             | Phase 07 | Fan/Admin Bearer         | `{ "text" }`                                  | `201 { "message": ChatMessage }` (`422` if moderated, `429` if rate-limited) |
-| `POST /api/matches/:id/ask`              | Phase 08 | Public (quota-protected) | `{ "question" }`                              | `200 { "answer", "asOfSeq", "source", "evidence" }`                          |
+- **Normalized email uniqueness**: emails are trimmed and lowercased before storage and lookup (`users_email_lower_uidx`).
+- **Argon2id password hashing**: OWASP baseline (`memoryCost=19456`, `timeCost=2`, `parallelism=1`).
+- **Expiring opaque sessions**: 256-bit `base64url` Bearer tokens; only SHA-256 `token_hash` is persisted in `sessions`.
+- **Generic login failures**: missing email and wrong password return the exact same `401 UNAUTHORIZED` response (`"Invalid email or password."`) with dummy Argon2id verification on missing email.
+- **Zero credential leaks**: `passwordHash` and `tokenHash` are never serialized in responses or logs; `Cache-Control: no-store` is set on `/api/auth/*`.
+- **Role safety**: public signup unconditionally assigns `role: "fan"` and strips any injected `role`. Admins are provisioned strictly through the server-side CLI (`npm run admin:provision`).
+
+#### `POST /api/auth/signup`
+
+- **Auth**: Public (rate-limited per IP; `8kb` payload cap)
+- **Request**: `{ "email": "fan@example.com", "password": "StrongPassword123", "name": "Aarav" }`
+- **Status Codes**: `201 Created` | `400 Validation Error` | `409 Conflict` | `413 Payload Too Large` | `429 Rate Limited`
+- **Response**:
+
+```json
+{
+  "token": "<high-entropy-opaque-bearer-token>",
+  "user": {
+    "id": "3f8c2a6b-11a7-46c0-87dd-2f89ad8f0123",
+    "name": "Aarav",
+    "email": "fan@example.com",
+    "role": "fan"
+  }
+}
+```
+
+#### `POST /api/auth/login`
+
+- **Auth**: Public (rate-limited per IP; `8kb` payload cap)
+- **Request**: `{ "email": "fan@example.com", "password": "StrongPassword123" }`
+- **Status Codes**: `200 OK` | `400 Validation Error` | `401 Unauthorized` | `413 Payload Too Large` | `429 Rate Limited`
+- **Response**: `{ "token": "<opaque-bearer-token>", "user": { "id", "name", "email", "role" } }`
+
+#### `POST /api/auth/logout`
+
+- **Auth**: Bearer token (`fan` or `admin`)
+- **Status Codes**: `204 No Content` | `401 Unauthorized`
+- **Behavior**: Marks the session `revoked_at = now()`; subsequent requests using that token return `401`.
+
+#### `GET /api/auth/me`
+
+- **Auth**: Bearer token (`fan` or `admin`)
+- **Status Codes**: `200 OK` | `401 Unauthorized`
+- **Response**: `{ "user": { "id", "name", "email", "role" } }`
+
+#### Enforced Permission Matrix (Live in Phase 02)
+
+| Method & Path                            | Access                   | Notes                                                                                                   |
+| ---------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `GET /api/health`, `/api/matches`, `:id` | Public                   | Live public reads                                                                                       |
+| `GET /api/matches/:id/balls?since=<seq>` | Public                   | Ascending `deliveries` where `seq > since` (full simulator writes arrive in Phase 03)                   |
+| `GET /api/matches/:id/leaderboard`       | Public                   | Settled edition standings, never exposes emails (settlement arrives in Phase 06)                        |
+| `GET /api/matches/:id/chat`              | Public                   | Recent approved messages, never exposes emails (cursor pagination & moderation arrive in Phase 07)      |
+| `POST /api/matches/:id/predictions`      | `fan` or `admin` Bearer  | Validates open server `nextPrediction` & edition; `401` anonymous (match-lock & settlement in Phase 06) |
+| `POST /api/matches/:id/chat`             | `fan` or `admin` Bearer  | `401` anonymous (5-in-10s sliding window + AI moderation + WS broadcast arrive in Phase 07)             |
+| `POST /api/matches/:id/simulate`         | `admin` Bearer only      | `401` anonymous, `403` fan, `202` admin (deterministic delivery write path arrives in Phase 03)         |
+| `POST /api/matches/:id/ask`              | Public (quota-protected) | No auth wall; sliding-window quota per user/IP (`429` + `Retry-After`); full LLM intent router Phase 08 |
+
+---
+
+### Admin Provisioning CLI (Server-Side Only)
+
+Admins cannot be created via public signup and no hard-coded admin credentials exist in the codebase. Provision or promote an admin directly on the server:
+
+```bash
+npm run admin:provision -- --email ops@example.com --name "Match Ops" --password "<strong-password>"
+```
+
+Alternatively, pass `ADMIN_EMAIL`, `ADMIN_NAME`, and `ADMIN_PASSWORD` via environment variables or omit them in an interactive terminal to be prompted.
 
 ---
 

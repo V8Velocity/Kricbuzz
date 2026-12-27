@@ -9,6 +9,7 @@ import type { Logger } from 'pino';
 import { parseAllowedOrigins, type ServerEnv } from './config/env.js';
 import type { AppDatabase } from './db/client.js';
 import { createErrorHandler, notFoundHandler } from './http/errorHandler.js';
+import { createAuthRouter } from './http/routes/auth.js';
 import { createHealthRouter } from './http/routes/health.js';
 import { createMatchesRouter } from './http/routes/matches.js';
 import type { RedisHandle } from './lib/redis.js';
@@ -22,6 +23,7 @@ export interface CreateAppOptions {
   env: ServerEnv;
   logger: Logger;
   serveStaticWeb?: boolean;
+  rateLimitNamespace?: string;
 }
 
 export interface RunningHubApp {
@@ -34,6 +36,7 @@ export interface RunningHubApp {
 export function createHubApp(options: CreateAppOptions): RunningHubApp {
   const { db, redis, env, logger } = options;
   const allowedOrigins = parseAllowedOrigins(env.CORS_ORIGIN);
+  const rateLimitNamespace = options.rateLimitNamespace ?? 'krikbuzz';
 
   const app = express();
   app.disable('x-powered-by');
@@ -57,11 +60,31 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
     }),
   );
 
-  app.use(express.json({ limit: '64kb' }));
+  // Mount auth routes with their own stricter 8kb JSON limit and rate limiter
+  app.use(
+    '/api/auth',
+    createAuthRouter({
+      db,
+      redis,
+      env,
+      rateLimitNamespace,
+    }),
+  );
 
-  // Public API routes — no /v1 prefix and no auth wall for public scores
+  // General API body size cap (32kb)
+  app.use(express.json({ limit: '32kb' }));
+
+  // Public & RBAC-enforced match routes — no /v1 prefix and no auth wall for public scores
   app.use('/api', createHealthRouter(db, redis));
-  app.use('/api', createMatchesRouter(db));
+  app.use(
+    '/api',
+    createMatchesRouter({
+      db,
+      redis,
+      env,
+      rateLimitNamespace,
+    }),
+  );
 
   // Optional single-origin static SPA serving in production builds
   const webDistDir = path.resolve(__dirname, '../../web/dist');

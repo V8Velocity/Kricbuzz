@@ -25,6 +25,18 @@ export function createErrorHandler(logger: Logger) {
       return;
     }
 
+    const bodyParserErr = err as { type?: string; status?: number; statusCode?: number } | null;
+    if (
+      bodyParserErr &&
+      (bodyParserErr.type === 'entity.too.large' ||
+        bodyParserErr.status === 413 ||
+        bodyParserErr.statusCode === 413)
+    ) {
+      const payloadErr = new AppError('PAYLOAD_TOO_LARGE', 'Request payload exceeds size limit.');
+      res.status(payloadErr.statusCode).json(payloadErr.toJSON());
+      return;
+    }
+
     if (
       err instanceof SyntaxError &&
       typeof (err as SyntaxError & { status?: number }).status === 'number' &&
@@ -35,6 +47,7 @@ export function createErrorHandler(logger: Logger) {
       return;
     }
 
+    // Never log request bodies, auth headers, or raw tokens
     logger.error(
       {
         err: err instanceof Error ? { name: err.name, message: err.message } : String(err),

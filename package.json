@@ -27,6 +27,7 @@
     "db:migrate": "npm --workspace @krikbuzz/server run db:migrate",
     "db:seed": "npm --workspace @krikbuzz/server run db:seed",
     "db:migrate:test": "npm --workspace @krikbuzz/server run db:migrate:test",
+    "admin:provision": "tsx apps/server/src/cli/provisionAdmin.ts",
     "test": "npm --workspace @krikbuzz/shared run test && npm --workspace @krikbuzz/server run test && npm --workspace @krikbuzz/web run test",
     "test:unit": "npm --workspace @krikbuzz/shared run test && npm --workspace @krikbuzz/web run test",
     "test:server": "npm --workspace @krikbuzz/server run test",

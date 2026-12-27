@@ -1,10 +1,73 @@
+import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
 import { Router } from 'express';
-import { AppError, MatchDetailResponseSchema, MatchesListResponseSchema } from '@krikbuzz/shared';
+import {
+  AppError,
+  AskRequestSchema,
+  AskResponseSchema,
+  BallsQuerySchema,
+  BallsResponseSchema,
+  ChatListResponseSchema,
+  CreateChatRequestSchema,
+  CreateChatResponseSchema,
+  CreatePredictionRequestSchema,
+  CreatePredictionResponseSchema,
+  LeaderboardResponseSchema,
+  MatchDetailResponseSchema,
+  MatchesListResponseSchema,
+  SimulateResponseSchema,
+} from '@krikbuzz/shared';
+import type { ServerEnv } from '../../config/env.js';
 import type { AppDatabase } from '../../db/client.js';
+import { chatMessages, deliveries, predictions, users } from '../../db/schema.js';
+import type { RedisHandle } from '../../lib/redis.js';
 import { getMatchById, listMatches } from '../../services/matchService.js';
+import {
+  createOptionalAuthMiddleware,
+  createRequireAuthMiddleware,
+  requireRole,
+} from '../middleware/auth.js';
+import { createSlidingWindowRateLimiter, getClientIp } from '../middleware/rateLimit.js';
 
-export function createMatchesRouter(db: AppDatabase): Router {
+export interface MatchesRouterOptions {
+  db: AppDatabase;
+  redis: RedisHandle;
+  env: ServerEnv;
+  rateLimitNamespace: string;
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const pgErr = err as { code?: string; cause?: { code?: string } };
+  return pgErr.code === '23505' || pgErr.cause?.code === '23505';
+}
+
+function readMatchId(param: string | string[] | undefined): string {
+  const raw = Array.isArray(param) ? param[0] : param;
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    throw new AppError('VALIDATION_ERROR', 'Match id is required.');
+  }
+  return trimmed;
+}
+
+export function createMatchesRouter(options: MatchesRouterOptions): Router {
+  const { db, redis, env, rateLimitNamespace } = options;
   const router = Router();
+  const optionalAuth = createOptionalAuthMiddleware(db);
+  const requireAuth = createRequireAuthMiddleware(db);
+
+  const askQuotaLimiter = createSlidingWindowRateLimiter({
+    prefix: `${rateLimitNamespace}:ask`,
+    windowMs: env.ASK_QUOTA_WINDOW_MS,
+    maxRequests: env.ASK_QUOTA_MAX,
+    message: 'Ask the match quota exceeded. Please try again shortly.',
+    redis,
+    keyExtractor: (req) => (req.auth ? `user:${req.auth.user.id}` : `ip:${getClientIp(req)}`),
+  });
+
+  // --- Public Read Endpoints (no auth wall) ---
 
   router.get('/matches', async (_req, res, next) => {
     try {
@@ -29,6 +92,367 @@ export function createMatchesRouter(db: AppDatabase): Router {
       }
 
       const payload = MatchDetailResponseSchema.parse({ match });
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/matches/:id/balls', async (req, res, next) => {
+    try {
+      const matchId = req.params.id?.trim();
+      if (!matchId) {
+        throw new AppError('VALIDATION_ERROR', 'Match id is required.');
+      }
+
+      const query = BallsQuerySchema.parse({
+        since: req.query.since,
+      });
+
+      const match = await getMatchById(db, matchId);
+      if (!match) {
+        throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+      }
+
+      const rows = await db
+        .select()
+        .from(deliveries)
+        .where(and(eq(deliveries.matchId, matchId), gt(deliveries.seq, query.since)))
+        .orderBy(asc(deliveries.seq));
+
+      const balls = rows.map((row) => ({
+        id: row.id,
+        matchId: row.matchId,
+        seq: row.seq,
+        edition: row.edition,
+        innings: row.innings,
+        over: row.over,
+        ballInOver: row.ballInOver,
+        deliveryInOver: row.deliveryInOver,
+        legalBall: row.legalBall,
+        strikerId: row.strikerId,
+        nonStrikerId: row.nonStrikerId,
+        bowlerId: row.bowlerId,
+        outcome: {
+          runsBat: row.runsBat,
+          runsExtra: row.runsExtra,
+          runsTotal: row.runsTotal,
+          extraType: row.extraType,
+          isWicket: row.isWicket,
+          wicketType: row.wicketType,
+          dismissedPlayerId: row.dismissedPlayerId,
+          isBoundary: row.isBoundary,
+          boundaryType: row.boundaryType,
+          isFreeHit: row.isFreeHit,
+          outcomeCode: row.outcomeCode,
+        },
+        commentaryText: row.commentaryText,
+        commentarySource: row.commentarySource,
+        snapshot: row.snapshot,
+        createdAt: row.createdAt.toISOString(),
+      }));
+
+      const payload = BallsResponseSchema.parse({ balls });
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/matches/:id/leaderboard', async (req, res, next) => {
+    try {
+      const matchId = req.params.id?.trim();
+      if (!matchId) {
+        throw new AppError('VALIDATION_ERROR', 'Match id is required.');
+      }
+
+      const match = await getMatchById(db, matchId);
+      if (!match) {
+        throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+      }
+
+      const rows = await db
+        .select({
+          userId: predictions.userId,
+          name: users.name,
+          points: sql<number>`coalesce(sum(${predictions.pointsAwarded}), 0)::int`,
+          exactHits: sql<number>`count(*) filter (where ${predictions.pointsAwarded} = 10)::int`,
+          totalPredictions: sql<number>`count(*)::int`,
+        })
+        .from(predictions)
+        .innerJoin(users, eq(predictions.userId, users.id))
+        .where(
+          and(
+            eq(predictions.matchId, matchId),
+            eq(predictions.edition, match.currentEdition),
+            eq(predictions.status, 'settled'),
+          ),
+        )
+        .groupBy(predictions.userId, users.name)
+        .orderBy(
+          desc(sql`coalesce(sum(${predictions.pointsAwarded}), 0)`),
+          desc(sql`count(*) filter (where ${predictions.pointsAwarded} = 10)`),
+          asc(users.name),
+          asc(predictions.userId),
+        )
+        .limit(50);
+
+      const entries = rows.map((row, index) => ({
+        rank: index + 1,
+        userId: row.userId,
+        name: row.name,
+        points: row.points,
+        exactHits: row.exactHits,
+        totalPredictions: row.totalPredictions,
+      }));
+
+      const payload = LeaderboardResponseSchema.parse({
+        matchId: match.id,
+        edition: match.currentEdition,
+        entries,
+      });
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/matches/:id/chat', async (req, res, next) => {
+    try {
+      const matchId = req.params.id?.trim();
+      if (!matchId) {
+        throw new AppError('VALIDATION_ERROR', 'Match id is required.');
+      }
+
+      const match = await getMatchById(db, matchId);
+      if (!match) {
+        throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+      }
+
+      const rows = await db
+        .select({
+          id: chatMessages.id,
+          matchId: chatMessages.matchId,
+          userId: chatMessages.userId,
+          authorName: chatMessages.authorName,
+          text: chatMessages.text,
+          createdAt: chatMessages.createdAt,
+        })
+        .from(chatMessages)
+        .where(
+          and(eq(chatMessages.matchId, matchId), eq(chatMessages.moderationStatus, 'approved')),
+        )
+        .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id))
+        .limit(50);
+
+      const messages = rows.reverse().map((row) => ({
+        id: row.id,
+        matchId: row.matchId,
+        userId: row.userId,
+        authorName: row.authorName,
+        text: row.text,
+        createdAt: row.createdAt.toISOString(),
+      }));
+
+      const payload = ChatListResponseSchema.parse({
+        matchId: match.id,
+        messages,
+      });
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // --- Authenticated Fan or Admin Endpoints ---
+
+  router.post(
+    '/matches/:id/predictions',
+    requireAuth,
+    requireRole('fan', 'admin'),
+    async (req, res, next) => {
+      try {
+        const matchId = readMatchId(req.params.id);
+
+        const body = CreatePredictionRequestSchema.parse(req.body);
+        const match = await getMatchById(db, matchId);
+        if (!match) {
+          throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+        }
+
+        if (body.edition !== undefined && body.edition !== match.currentEdition) {
+          throw new AppError(
+            'PREDICTION_STALE_EDITION',
+            `Match is now on edition ${match.currentEdition}; prediction for edition ${body.edition} was rejected.`,
+          );
+        }
+
+        const nextPred = match.nextPrediction;
+        if (
+          !nextPred.open ||
+          nextPred.over === null ||
+          nextPred.innings !== body.innings ||
+          nextPred.over !== body.over
+        ) {
+          throw new AppError(
+            'PREDICTION_CLOSED',
+            nextPred.open && nextPred.over !== null
+              ? `Innings ${body.innings}, over ${body.over} is not open. Currently open: innings ${nextPred.innings}, over ${nextPred.over}.`
+              : 'No prediction window is currently open.',
+          );
+        }
+
+        try {
+          const [inserted] = await db
+            .insert(predictions)
+            .values({
+              userId: req.auth!.user.id,
+              matchId: match.id,
+              edition: match.currentEdition,
+              innings: body.innings,
+              over: body.over,
+              bucket: body.bucket,
+              status: 'pending',
+            })
+            .returning();
+
+          if (!inserted) {
+            throw new AppError('INTERNAL_ERROR', 'Unable to save prediction.');
+          }
+
+          const payload = CreatePredictionResponseSchema.parse({
+            prediction: {
+              id: inserted.id,
+              matchId: inserted.matchId,
+              edition: inserted.edition,
+              innings: inserted.innings,
+              over: inserted.over,
+              bucket: inserted.bucket,
+              status: inserted.status,
+              pointsAwarded: inserted.pointsAwarded,
+              createdAt: inserted.createdAt.toISOString(),
+            },
+          });
+
+          res.status(201).json(payload);
+        } catch (err) {
+          if (isPgUniqueViolation(err)) {
+            throw new AppError(
+              'PREDICTION_DUPLICATE',
+              `You already locked a prediction for innings ${body.innings}, over ${body.over}.`,
+            );
+          }
+          throw err;
+        }
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  router.post(
+    '/matches/:id/chat',
+    requireAuth,
+    requireRole('fan', 'admin'),
+    async (req, res, next) => {
+      try {
+        const matchId = readMatchId(req.params.id);
+
+        const body = CreateChatRequestSchema.parse(req.body);
+        const match = await getMatchById(db, matchId);
+        if (!match) {
+          throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+        }
+
+        const [inserted] = await db
+          .insert(chatMessages)
+          .values({
+            matchId: match.id,
+            userId: req.auth!.user.id,
+            authorName: req.auth!.user.name,
+            text: body.text,
+            moderationStatus: 'approved',
+            moderationSource: 'local',
+          })
+          .returning();
+
+        if (!inserted) {
+          throw new AppError('INTERNAL_ERROR', 'Unable to persist chat message.');
+        }
+
+        const payload = CreateChatResponseSchema.parse({
+          message: {
+            id: inserted.id,
+            matchId: inserted.matchId,
+            userId: inserted.userId,
+            authorName: inserted.authorName,
+            text: inserted.text,
+            createdAt: inserted.createdAt.toISOString(),
+          },
+        });
+        res.status(201).json(payload);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  // --- Admin-Only Endpoint ---
+
+  router.post(
+    '/matches/:id/simulate',
+    requireAuth,
+    requireRole('admin'),
+    async (req, res, next) => {
+      try {
+        const matchId = readMatchId(req.params.id);
+
+        const match = await getMatchById(db, matchId);
+        if (!match) {
+          throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+        }
+
+        const payload = SimulateResponseSchema.parse({
+          accepted: true,
+          matchId: match.id,
+          edition: match.currentEdition,
+          lastSeq: match.lastSeq,
+          message:
+            'Admin simulate request authorized. Deterministic delivery execution activates in Phase 03.',
+        });
+        res.status(202).json(payload);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
+  // --- Publicly Accessible Quota-Protected Ask Endpoint ---
+
+  router.post('/matches/:id/ask', optionalAuth, askQuotaLimiter, async (req, res, next) => {
+    try {
+      const matchId = readMatchId(req.params.id);
+
+      AskRequestSchema.parse(req.body);
+      const match = await getMatchById(db, matchId);
+      if (!match) {
+        throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+      }
+
+      const snap = match.snapshot;
+      const answer = `${match.title} (Edition ${match.currentEdition}, as of seq ${match.lastSeq}): ${snap.battingTeamCode} ${snap.score.runs}/${snap.score.wickets} in ${snap.score.oversDisplay} overs (CRR ${snap.crr.toFixed(2)}). Full grounded Q&A intent routing activates in Phase 08.`;
+
+      const payload = AskResponseSchema.parse({
+        answer,
+        asOfSeq: match.lastSeq,
+        source: 'deterministic',
+        evidence: [
+          {
+            kind: 'match',
+            label: `${match.title} · Edition ${match.currentEdition} · Seq ${match.lastSeq}`,
+          },
+        ],
+      });
       res.status(200).json(payload);
     } catch (err) {
       next(err);

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const AppErrorCodeSchema = z.enum([
   'VALIDATION_ERROR',
+  'PAYLOAD_TOO_LARGE',
   'NOT_FOUND',
   'UNAUTHORIZED',
   'FORBIDDEN',
@@ -36,6 +37,7 @@ export type ApiErrorResponse = z.infer<typeof ApiErrorResponseSchema>;
 
 export const ERROR_HTTP_STATUS: Record<AppErrorCode, number> = {
   VALIDATION_ERROR: 400,
+  PAYLOAD_TOO_LARGE: 413,
   NOT_FOUND: 404,
   UNAUTHORIZED: 401,
   FORBIDDEN: 403,

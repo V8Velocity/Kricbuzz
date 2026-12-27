@@ -81,3 +81,60 @@ npm run dev
 4. **Playwright browser binaries not downloaded yet**: `@playwright/test` and `playwright.config.ts` are wired up, while real browser UI specs and browser binary downloads start in Phase 05.
 5. **npm audit advisories on dev tooling**: `npm install` reported 9 advisories in transitive packages (e.g., dev tooling/drizzle-kit/eslint); should be audited before production release in Phase 12 without introducing breaking upgrades prematurely.
 6. **Port 5433 Docker default**: Local Docker Compose binds PostgreSQL to host `5433` to avoid colliding with existing host PostgreSQL installations on `5432`; any external tool assuming `5432` should read `DATABASE_URL` from `.env`.
+
+---
+
+## Phase 02 · Authentication and Roles — COMPLETE
+
+**Completed**: 2026-12-27  
+**Environment**: Windows (Node.js v22.20.0, npm 11.6.1, Docker PostgreSQL 16 `:5433`, Redis 7 `:6379`)
+
+### What Was Implemented
+
+1. **Authentication & Session Security (`apps/server`)**:
+   - Exact endpoints implemented in `apps/server/src/http/routes/auth.ts` and `apps/server/src/services/authService.ts`:
+     - `POST /api/auth/signup` (`201` `{ token, user }`): normalized lowercase email uniqueness, Zod validation, OWASP Argon2id password hashing (`memoryCost=19456`, `timeCost=2`, `parallelism=1`), unconditional `role: "fan"` assignment (ignores any injected role), 256-bit high-entropy `base64url` opaque Bearer token stored strictly as SHA-256 `token_hash` with expiry (`SESSION_TTL_SECONDS`).
+     - `POST /api/auth/login` (`200` `{ token, user }`): case/whitespace-insensitive email lookup, constant-work dummy Argon2id check on unknown email, identical generic `401 UNAUTHORIZED` (`"Invalid email or password."`) on wrong password or unknown email.
+     - `POST /api/auth/logout` (`204`): revokes active session (`revoked_at = now()`) immediately.
+     - `GET /api/auth/me` (`200` `{ user }`): returns sanitized `{ id, name, email, role }`.
+   - `Cache-Control: no-store` on all `/api/auth/*` responses; logger redacts auth headers, passwords, and tokens; `8kb` JSON body limit on `/api/auth/*` and `32kb` on `/api/*` returning structured `413 PAYLOAD_TOO_LARGE`.
+   - Atomic Redis sliding-window rate limiter with in-memory fallback (`apps/server/src/http/middleware/rateLimit.ts`) applied to auth routes and Ask quotas (`429 RATE_LIMITED` + `Retry-After`).
+2. **Server-Side Admin Provisioning CLI**:
+   - `apps/server/src/cli/provisionAdmin.ts` (`npm run admin:provision -- --email ... --name ... --password ...`): creates or promotes an admin user directly in PostgreSQL via CLI flags, `ADMIN_*` env vars, or interactive terminal prompt. Zero hard-coded credentials; never prints passwords or hashes.
+3. **Server-Side RBAC Matrix (`apps/server/src/http/middleware/auth.ts`, `apps/server/src/http/routes/matches.ts`)**:
+   - Public read routes (no auth wall): `GET /api/health`, `GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/balls?since=<seq>`, `GET /api/matches/:id/leaderboard`, `GET /api/matches/:id/chat`.
+   - Fan or Admin write routes (`requireAuth` + `requireRole('fan', 'admin')`, `401` anonymous): `POST /api/matches/:id/predictions`, `POST /api/matches/:id/chat`.
+   - Admin-only route (`requireAuth` + `requireRole('admin')`, `401` anonymous, `403` fan, `202` admin): `POST /api/matches/:id/simulate`.
+   - Public quota-protected route (`optionalAuth` + sliding-window quota): `POST /api/matches/:id/ask`.
+4. **Accessible Auth Dialog & Guest Draft Preservation (`apps/web`)**:
+   - Dark broadcast modal (`apps/web/src/components/AuthDialog.tsx`) in `#090D11` / `#13191F` / `#C5FF45` with `role="dialog"`, `aria-modal="true"`, `role="tablist"`, `Escape` close, explicit `<label>` bindings, and contextual draft notices.
+   - Fans watch live match data immediately with zero login wall.
+   - Guest prediction picks and chat drafts persist across login (`apps/web/src/lib/drafts.ts`, `apps/web/src/App.tsx`); after login the client re-fetches `GET /api/matches/:id`, evaluates `evaluatePredictionDraft(draft, latestMatch)`, asks for explicit confirmation if the exact over is still open, and refuses to silently move a prediction to a different over if it closed.
+
+### Observed Verification Evidence
+
+| Check                                        | Command                                                                                                     | Observed Result                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Format & Lint                                | `npm run format:check && npm run lint`                                                                      | Passed (0 errors, 0 warnings)                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Build & Typecheck                            | `npm run build && npm run typecheck`                                                                        | `@krikbuzz/shared`, `@krikbuzz/server`, `@krikbuzz/web` built & typechecked cleanly                                                                                                                                                                                                                                                                                                                                                                                                |
+| Shared unit tests                            | `npm --workspace @krikbuzz/shared run test`                                                                 | `1 passed (1)`, `8 passed (8)`                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Web unit tests (draft preservation + WS URL) | `npm --workspace @krikbuzz/web run test`                                                                    | `2 passed (2)`, `6 passed (6)` (`drafts.test.ts` 4/4 + `api.test.ts` 2/2)                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Server integration tests (`krikbuzz_test`)   | `npm run test:server`                                                                                       | `2 passed (2)`, `17 passed (17)` (`phase02.auth.integration.test.ts` 10/10 + `phase01.integration.test.ts` 7/7): valid signup/login, Argon2id & SHA-256 token hash DB verification, duplicate email 409, generic wrong-password/unknown-email 401, expired & revoked tokens 401, role injection blocked, anonymous 401, fan 403 on simulate, admin CLI & admin 202 authorization, public Ask + 429 quota, auth rate limit + 413 payload limit, zero credential-hash or email leaks |
+| Admin CLI smoke test (`--test` DB)           | `npm run admin:provision -- --email cli-smoke@example.com --name "CLI Smoke Admin" --password "..." --test` | `Admin created: ... role=admin` (no password or hash printed)                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Vite single-origin proxy regression check    | `npm run verify:proxy`                                                                                      | Verified `/api/health`, `/api/matches`, and native `/ws` via Vite dev proxy (`http://127.0.0.1:5174 -> http://127.0.0.1:55482`)                                                                                                                                                                                                                                                                                                                                                    |
+
+### Changed / Added Files (Phase 02)
+
+- Root: `package.json`, `package-lock.json`, `.env.example`, `README.md`
+- `packages/shared/`: `src/errors.ts`, `src/api.ts`
+- `apps/server/`: `package.json`, `src/app.ts`, `src/config/env.ts`, `src/http/errorHandler.ts`, `src/http/middleware/{auth,rateLimit}.ts`, `src/http/routes/{auth,matches}.ts`, `src/services/authService.ts`, `src/cli/provisionAdmin.ts`, `src/phase02.auth.integration.test.ts`
+- `apps/web/`: `src/App.tsx`, `src/components/AuthDialog.tsx`, `src/lib/{api,drafts,drafts.test}.ts`
+- `docs/`: `API.md`, `PROGRESS.md`
+
+### Remaining Risks & Known Gaps (Deferred to Subsequent Phases)
+
+1. **Simulate endpoint authorization only (Phase 03)**: `POST /api/matches/:id/simulate` enforces real admin RBAC and returns `202` honesty response; serialized delivery generation and scoring engine arrive in Phase 03.
+2. **Prediction lock serialization & settlement (Phase 06)**: `POST /api/matches/:id/predictions` currently validates auth, edition, open `nextPrediction`, and DB uniqueness; row-level serialization with concurrent ball writes, over settlement, and WS leaderboard broadcasts arrive in Phase 06.
+3. **Chat moderation & 5-in-10s rate limit (Phase 07)**: `POST /api/matches/:id/chat` currently enforces fan/admin auth and plain-text persistence without leaking emails; 5-messages-in-10s sliding window, AI moderation (`422`), and WS chat fan-out arrive in Phase 07.
+4. **Grounded Ask intent router (Phase 08)**: `POST /api/matches/:id/ask` currently enforces public access + sliding-window quota and returns real persisted snapshot score facts; full allowlisted LLM intent routing and refusal boundaries arrive in Phase 08.
+5. **Interactive CLI password masking**: `readline/promises` interactive fallback prompts for password in plaintext when `--password` and `ADMIN_PASSWORD` are omitted; passing `ADMIN_PASSWORD` via env var avoids terminal echo and shell history exposure.

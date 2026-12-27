@@ -14,10 +14,12 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:migrate:test": "tsx src/db/migrate.ts --test",
     "db:seed": "tsx src/db/seed.ts",
+    "admin:provision": "tsx src/cli/provisionAdmin.ts",
     "test": "vitest run"
   },
   "dependencies": {
     "@krikbuzz/shared": "0.1.0",
+    "argon2": "^0.43.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "drizzle-orm": "^0.40.0",
