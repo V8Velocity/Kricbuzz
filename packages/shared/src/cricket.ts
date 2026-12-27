@@ -285,6 +285,37 @@ export function classifyRunsBucket(runs: number): PredictionBucket {
   return '11+';
 }
 
+/**
+ * Scores a predicted bucket against the actual bucket using bucket index distance:
+ * 0 => 10 pts, 1 => 3 pts, 2 => 0 pts.
+ */
+export function scorePredictionBucket(
+  predicted: PredictionBucket,
+  actual: PredictionBucket,
+): number {
+  const predictedIdx = PREDICTION_BUCKETS.indexOf(predicted);
+  const actualIdx = PREDICTION_BUCKETS.indexOf(actual);
+  const distance = Math.abs(predictedIdx - actualIdx);
+  if (distance === 0) {
+    return 10;
+  }
+  if (distance === 1) {
+    return 3;
+  }
+  return 0;
+}
+
+export function scorePredictionForRuns(
+  predicted: PredictionBucket,
+  actualRuns: number,
+): { actualBucket: PredictionBucket; pointsAwarded: number } {
+  const actualBucket = classifyRunsBucket(actualRuns);
+  return {
+    actualBucket,
+    pointsAwarded: scorePredictionBucket(predicted, actualBucket),
+  };
+}
+
 export interface ComputeNextPredictionInput {
   edition: number;
   innings: number;

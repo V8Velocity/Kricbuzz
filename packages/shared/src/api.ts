@@ -84,6 +84,8 @@ export const PredictionRecordSchema = z.object({
   over: z.number().int().min(1).max(20),
   bucket: PredictionBucketSchema,
   status: z.enum(['pending', 'settled', 'void']),
+  actualRuns: z.number().int().min(0).nullable().optional(),
+  actualBucket: PredictionBucketSchema.nullable().optional(),
   pointsAwarded: z.number().int().nullable(),
   createdAt: z.string().datetime(),
 });
@@ -93,6 +95,13 @@ export const CreatePredictionResponseSchema = z.object({
   prediction: PredictionRecordSchema,
 });
 export type CreatePredictionResponse = z.infer<typeof CreatePredictionResponseSchema>;
+
+export const MyPredictionsResponseSchema = z.object({
+  matchId: z.string().min(1),
+  edition: z.number().int().min(1),
+  predictions: z.array(PredictionRecordSchema),
+});
+export type MyPredictionsResponse = z.infer<typeof MyPredictionsResponseSchema>;
 
 export const LeaderboardEntrySchema = z.object({
   rank: z.number().int().min(1),

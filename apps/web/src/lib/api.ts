@@ -12,6 +12,7 @@ import {
   MatchDetailResponseSchema,
   MatchScorecardResponseSchema,
   MatchesListResponseSchema,
+  MyPredictionsResponseSchema,
   type AppErrorCode,
   type AskResponse,
   type AuthResponse,
@@ -162,6 +163,25 @@ export async function logout(token: string): Promise<void> {
   if (!response.ok && response.status !== 401) {
     throw await parseErrorResponse(response);
   }
+}
+
+export async function fetchMyPredictions(
+  matchId: string,
+  token: string,
+  signal?: AbortSignal,
+): Promise<PredictionRecord[]> {
+  const response = await fetch(`/api/matches/${encodeURIComponent(matchId)}/predictions/me`, {
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  const json: unknown = await response.json();
+  return MyPredictionsResponseSchema.parse(json).predictions;
 }
 
 export async function submitPrediction(

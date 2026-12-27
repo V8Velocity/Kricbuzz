@@ -33,6 +33,7 @@ import {
   type OverSettlementSignal,
 } from '../engine/cricketReducer.js';
 import { generateSeededDelivery } from '../engine/deliveryGenerator.js';
+import { settleOverPredictionsTx, voidUnopenedInningsPredictionsTx } from './predictionService.js';
 
 export type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
 
@@ -629,12 +630,19 @@ export async function advanceMatchDelivery(
       })
       .onConflictDoNothing({ target: eventOutbox.dedupeKey });
 
-    // 8. Invoke atomic Phase 06 / Phase 09 transaction hooks
-    if (reduced.overSettlement && options.hooks?.onOverSettlement) {
-      await options.hooks.onOverSettlement(tx, reduced.overSettlement);
+    // 8. Settle / void Phase 06 predictions atomically inside the over-ending transaction,
+    //    then invoke any caller-supplied lifecycle hooks.
+    if (reduced.overSettlement) {
+      await settleOverPredictionsTx(tx, reduced.overSettlement, now);
+      if (options.hooks?.onOverSettlement) {
+        await options.hooks.onOverSettlement(tx, reduced.overSettlement);
+      }
     }
-    if (reduced.inningsCompleted && options.hooks?.onInningsCompleted) {
-      await options.hooks.onInningsCompleted(tx, reduced.inningsCompleted);
+    if (reduced.inningsCompleted) {
+      await voidUnopenedInningsPredictionsTx(tx, reduced.inningsCompleted, now);
+      if (options.hooks?.onInningsCompleted) {
+        await options.hooks.onInningsCompleted(tx, reduced.inningsCompleted);
+      }
     }
     if (reduced.matchCompleted && options.hooks?.onMatchCompleted) {
       await options.hooks.onMatchCompleted(tx, reduced.matchCompleted);

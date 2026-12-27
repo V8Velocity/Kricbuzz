@@ -1,6 +1,7 @@
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import type {
   ChatMessage,
+  LeaderboardEntry,
   MatchSummary,
   PredictionBucket,
   PredictionRecord,
@@ -18,6 +19,8 @@ export interface PredictionPanelProps {
   onDismissDraft: () => void;
   onSubmitAction: () => void;
   lockedPrediction: PredictionRecord | null;
+  myPredictions: PredictionRecord[];
+  leaderboardEntries: LeaderboardEntry[];
   feedback: string | null;
   submitting: boolean;
   isOffline: boolean;
@@ -33,11 +36,27 @@ export function PredictionPanel({
   onDismissDraft,
   onSubmitAction,
   lockedPrediction,
+  myPredictions,
+  leaderboardEntries,
   feedback,
   submitting,
   isOffline,
 }: PredictionPanelProps) {
+  const [showScoringInfo, setShowScoringInfo] = useState(false);
   const next = match.nextPrediction;
+
+  const activeLocked =
+    lockedPrediction &&
+    lockedPrediction.edition === next.edition &&
+    lockedPrediction.innings === next.innings &&
+    lockedPrediction.over === next.over
+      ? lockedPrediction
+      : (myPredictions.find(
+          (p) => p.edition === next.edition && p.innings === next.innings && p.over === next.over,
+        ) ?? null);
+
+  const lastSettled = myPredictions.find((p) => p.status === 'settled' || p.status === 'void');
+  const topStandings = leaderboardEntries.slice(0, 3);
 
   return (
     <section
@@ -45,13 +64,37 @@ export function PredictionPanel({
       className="rounded-2xl border border-slate-800/90 bg-panel p-5"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-limeAccent">
-          Predict &amp; Compete
-        </h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-limeAccent">
+            Predict &amp; Compete
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowScoringInfo((prev) => !prev)}
+            aria-expanded={showScoringInfo}
+            className="rounded-md border border-slate-700 bg-canvas px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 hover:border-slate-500 hover:text-white"
+          >
+            {showScoringInfo ? 'Hide rules' : 'Scoring?'}
+          </button>
+        </div>
         <span className="rounded bg-canvas px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-400">
           Ed #{next.edition} · Inn {next.innings}
         </span>
       </div>
+
+      {showScoringInfo && (
+        <div className="mt-2.5 rounded-xl border border-slate-700/90 bg-canvas p-3 text-[11px] leading-relaxed text-slate-300">
+          <p className="font-semibold text-white">One-over prediction scoring</p>
+          <p className="mt-1">
+            Buckets: <strong className="text-slate-100">0–5</strong>,{' '}
+            <strong className="text-slate-100">6–10</strong>,{' '}
+            <strong className="text-slate-100">11+</strong> total runs (including extras).
+            <strong className="text-limeAccent"> +10 pts</strong> exact ·{' '}
+            <strong className="text-sky-300">+3 pts</strong> adjacent bucket ·{' '}
+            <strong>0 pts</strong> otherwise. Incomplete final overs are voided.
+          </p>
+        </div>
+      )}
 
       <p className="mt-2.5 font-display text-2xl font-bold tracking-wide text-white">
         {next.open && next.over !== null
@@ -140,10 +183,36 @@ export function PredictionPanel({
             : 'Sign in to lock prediction'}
       </button>
 
-      {lockedPrediction && (
+      {activeLocked && (
         <div className="mt-3 rounded-xl border border-limeAccent/35 bg-canvas px-3 py-2 text-xs text-limeAccent">
-          Locked <strong>{lockedPrediction.bucket}</strong> for Inn {lockedPrediction.innings}, Over{' '}
-          {lockedPrediction.over}
+          Locked <strong>{activeLocked.bucket}</strong> for Inn {activeLocked.innings}, Over{' '}
+          {activeLocked.over}
+        </div>
+      )}
+
+      {lastSettled && (
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-slate-700/80 bg-canvas px-3 py-2 text-xs">
+          <div className="min-w-0">
+            <p className="font-semibold text-slate-200">
+              Last settled: Inn {lastSettled.innings} · Ov {lastSettled.over}
+            </p>
+            <p className="text-[11px] text-slate-400">
+              {lastSettled.status === 'void'
+                ? 'Incomplete over — voided'
+                : `Picked ${lastSettled.bucket} · Actual ${lastSettled.actualRuns ?? 0} (${lastSettled.actualBucket ?? ''})`}
+            </p>
+          </div>
+          <span
+            className={`shrink-0 rounded-lg px-2 py-1 text-xs font-extrabold tabular-nums ${
+              (lastSettled.pointsAwarded ?? 0) === 10
+                ? 'bg-limeAccent text-canvas'
+                : (lastSettled.pointsAwarded ?? 0) === 3
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            {lastSettled.status === 'void' ? 'VOID' : `+${lastSettled.pointsAwarded ?? 0} pts`}
+          </span>
         </div>
       )}
 
@@ -151,6 +220,33 @@ export function PredictionPanel({
         <p role="status" className="mt-2.5 text-xs text-slate-300">
           {feedback}
         </p>
+      )}
+
+      {topStandings.length > 0 && (
+        <div className="mt-3.5 border-t border-slate-800 pt-3">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            Edition #{next.edition} Standings
+          </p>
+          <ul className="mt-1.5 space-y-1 text-xs tabular-nums">
+            {topStandings.map((entry) => {
+              const isMe = currentUser?.id === entry.userId;
+              return (
+                <li
+                  key={entry.userId}
+                  className={`flex items-center justify-between rounded-lg px-2 py-1 ${
+                    isMe ? 'bg-limeAccent/10 font-bold text-limeAccent' : 'text-slate-300'
+                  }`}
+                >
+                  <span className="truncate">
+                    #{entry.rank} {entry.name}
+                    {isMe ? ' (You)' : ''}
+                  </span>
+                  <span className="shrink-0 font-semibold">{entry.points} pts</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </section>
   );

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt } from 'drizzle-orm';
 import { Router } from 'express';
 import {
   AppError,
@@ -16,6 +16,7 @@ import {
   MatchDetailResponseSchema,
   MatchScorecardResponseSchema,
   MatchesListResponseSchema,
+  MyPredictionsResponseSchema,
   SimulateRequestSchema,
   SimulateResponseSchema,
   WsChatEventSchema,
@@ -23,7 +24,7 @@ import {
 } from '@krikbuzz/shared';
 import type { ServerEnv } from '../../config/env.js';
 import type { AppDatabase } from '../../db/client.js';
-import { chatMessages, deliveries, innings, predictions, users } from '../../db/schema.js';
+import { chatMessages, deliveries, innings } from '../../db/schema.js';
 import type { RealtimePublisher } from '../../lib/realtimeBus.js';
 import type { RedisHandle } from '../../lib/redis.js';
 import {
@@ -31,6 +32,12 @@ import {
   dispatchCommittedBallEvent,
 } from '../../services/deliveryService.js';
 import { getMatchById, listMatches } from '../../services/matchService.js';
+import {
+  dispatchLeaderboardUpdate,
+  getEditionLeaderboard,
+  listUserMatchPredictions,
+  submitPredictionSerialized,
+} from '../../services/predictionService.js';
 import {
   createOptionalAuthMiddleware,
   createRequireAuthMiddleware,
@@ -45,14 +52,6 @@ export interface MatchesRouterOptions {
   rateLimitNamespace: string;
   publisher?: RealtimePublisher;
   localBroadcast?: (matchId: string, event: WsServerEvent) => void;
-}
-
-function isPgUniqueViolation(err: unknown): boolean {
-  if (!err || typeof err !== 'object') {
-    return false;
-  }
-  const pgErr = err as { code?: string; cause?: { code?: string } };
-  return pgErr.code === '23505' || pgErr.cause?.code === '23505';
 }
 
 function readMatchId(param: string | string[] | undefined): string {
@@ -244,44 +243,21 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
         throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
       }
 
-      const rows = await db
-        .select({
-          userId: predictions.userId,
-          name: users.name,
-          points: sql<number>`coalesce(sum(${predictions.pointsAwarded}), 0)::int`,
-          exactHits: sql<number>`count(*) filter (where ${predictions.pointsAwarded} = 10)::int`,
-          totalPredictions: sql<number>`count(*)::int`,
-        })
-        .from(predictions)
-        .innerJoin(users, eq(predictions.userId, users.id))
-        .where(
-          and(
-            eq(predictions.matchId, matchId),
-            eq(predictions.edition, match.currentEdition),
-            eq(predictions.status, 'settled'),
-          ),
-        )
-        .groupBy(predictions.userId, users.name)
-        .orderBy(
-          desc(sql`coalesce(sum(${predictions.pointsAwarded}), 0)`),
-          desc(sql`count(*) filter (where ${predictions.pointsAwarded} = 10)`),
-          asc(users.name),
-          asc(predictions.userId),
-        )
-        .limit(50);
+      const rawEdition = req.query.edition;
+      const edition =
+        rawEdition !== undefined && String(rawEdition).trim().length > 0
+          ? Number(rawEdition)
+          : match.currentEdition;
 
-      const entries = rows.map((row, index) => ({
-        rank: index + 1,
-        userId: row.userId,
-        name: row.name,
-        points: row.points,
-        exactHits: row.exactHits,
-        totalPredictions: row.totalPredictions,
-      }));
+      if (!Number.isInteger(edition) || edition < 1) {
+        throw new AppError('VALIDATION_ERROR', 'Edition must be a positive integer.');
+      }
+
+      const entries = await getEditionLeaderboard(db, matchId, edition);
 
       const payload = LeaderboardResponseSchema.parse({
         matchId: match.id,
-        edition: match.currentEdition,
+        edition,
         entries,
       });
       res.status(200).json(payload);
@@ -339,6 +315,37 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
 
   // --- Authenticated Fan or Admin Endpoints ---
 
+  router.get(
+    '/matches/:id/predictions/me',
+    requireAuth,
+    requireRole('fan', 'admin'),
+    async (req, res, next) => {
+      try {
+        const matchId = readMatchId(req.params.id);
+        const match = await getMatchById(db, matchId);
+        if (!match) {
+          throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+        }
+
+        const items = await listUserMatchPredictions(
+          db,
+          req.auth!.user.id,
+          match.id,
+          match.currentEdition,
+        );
+
+        const payload = MyPredictionsResponseSchema.parse({
+          matchId: match.id,
+          edition: match.currentEdition,
+          predictions: items,
+        });
+        res.status(200).json(payload);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+
   router.post(
     '/matches/:id/predictions',
     requireAuth,
@@ -346,77 +353,19 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
     async (req, res, next) => {
       try {
         const matchId = readMatchId(req.params.id);
-
         const body = CreatePredictionRequestSchema.parse(req.body);
-        const match = await getMatchById(db, matchId);
-        if (!match) {
-          throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
-        }
 
-        if (body.edition !== undefined && body.edition !== match.currentEdition) {
-          throw new AppError(
-            'PREDICTION_STALE_EDITION',
-            `Match is now on edition ${match.currentEdition}; prediction for edition ${body.edition} was rejected.`,
-          );
-        }
+        const prediction = await submitPredictionSerialized(db, {
+          userId: req.auth!.user.id,
+          matchId,
+          innings: body.innings,
+          over: body.over,
+          bucket: body.bucket,
+          edition: body.edition,
+        });
 
-        const nextPred = match.nextPrediction;
-        if (
-          !nextPred.open ||
-          nextPred.over === null ||
-          nextPred.innings !== body.innings ||
-          nextPred.over !== body.over
-        ) {
-          throw new AppError(
-            'PREDICTION_CLOSED',
-            nextPred.open && nextPred.over !== null
-              ? `Innings ${body.innings}, over ${body.over} is not open. Currently open: innings ${nextPred.innings}, over ${nextPred.over}.`
-              : 'No prediction window is currently open.',
-          );
-        }
-
-        try {
-          const [inserted] = await db
-            .insert(predictions)
-            .values({
-              userId: req.auth!.user.id,
-              matchId: match.id,
-              edition: match.currentEdition,
-              innings: body.innings,
-              over: body.over,
-              bucket: body.bucket,
-              status: 'pending',
-            })
-            .returning();
-
-          if (!inserted) {
-            throw new AppError('INTERNAL_ERROR', 'Unable to save prediction.');
-          }
-
-          const payload = CreatePredictionResponseSchema.parse({
-            prediction: {
-              id: inserted.id,
-              matchId: inserted.matchId,
-              edition: inserted.edition,
-              innings: inserted.innings,
-              over: inserted.over,
-              bucket: inserted.bucket,
-              status: inserted.status,
-              pointsAwarded: inserted.pointsAwarded,
-              createdAt: inserted.createdAt.toISOString(),
-            },
-          });
-
-          res.status(201).json(payload);
-        } catch (err) {
-          if (isPgUniqueViolation(err)) {
-            throw new AppError(
-              'PREDICTION_DUPLICATE',
-              `You already locked a prediction for innings ${body.innings}, over ${body.over}.`,
-            );
-          }
-          throw err;
-        }
+        const payload = CreatePredictionResponseSchema.parse({ prediction });
+        res.status(201).json(payload);
       } catch (err) {
         next(err);
       }
@@ -520,6 +469,19 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
           publisher,
           localBroadcast,
         });
+
+        // Broadcast updated leaderboard post-commit whenever an over settled or innings ended
+        if (result.overSettlement || result.inningsCompleted) {
+          await dispatchLeaderboardUpdate({
+            db,
+            matchId: result.matchId,
+            edition: result.edition,
+            settledInnings: result.overSettlement?.innings ?? result.inningsCompleted?.innings,
+            settledOver: result.overSettlement?.over,
+            publisher,
+            localBroadcast,
+          });
+        }
 
         const payload = SimulateResponseSchema.parse({
           accepted: true,

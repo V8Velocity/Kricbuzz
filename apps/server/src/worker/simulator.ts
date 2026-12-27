@@ -11,6 +11,7 @@ import {
   dispatchCommittedBallEvent,
   type DeliveryTransactionHooks,
 } from '../services/deliveryService.js';
+import { dispatchLeaderboardUpdate } from '../services/predictionService.js';
 
 export interface SimulatorWorkerOptions {
   db: AppDatabase;
@@ -104,6 +105,17 @@ export class SimulatorWorker {
       event: result.wsBallEvent,
       publisher: this.publisher,
     });
+
+    if (result.overSettlement || result.inningsCompleted) {
+      await dispatchLeaderboardUpdate({
+        db: this.options.db,
+        matchId: result.matchId,
+        edition: result.edition,
+        settledInnings: result.overSettlement?.innings ?? result.inningsCompleted?.innings,
+        settledOver: result.overSettlement?.over,
+        publisher: this.publisher,
+      });
+    }
 
     this.options.logger.info(
       {

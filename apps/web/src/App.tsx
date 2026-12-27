@@ -35,6 +35,7 @@ import {
   fetchMatchById,
   fetchMatches,
   fetchMe,
+  fetchMyPredictions,
   fetchScorecard,
   logout,
   postChatMessage,
@@ -134,6 +135,7 @@ export function App() {
   const [predictionEvaluation, setPredictionEvaluation] =
     useState<PredictionDraftEvaluation | null>(null);
   const [lockedPrediction, setLockedPrediction] = useState<PredictionRecord | null>(null);
+  const [myPredictions, setMyPredictions] = useState<PredictionRecord[]>([]);
   const [predictionFeedback, setPredictionFeedback] = useState<string | null>(null);
   const [predictionSubmitting, setPredictionSubmitting] = useState(false);
 
@@ -306,6 +308,26 @@ export function App() {
       void loadScorecard(demoMatchId, currentEdition);
     }
   }, [demoMatchId, currentEdition, currentSeq, activeTab, loadScorecard]);
+
+  const refreshMyPredictions = useCallback(async () => {
+    if (!demoMatchId || !authToken) {
+      setMyPredictions([]);
+      return;
+    }
+    try {
+      const items = await fetchMyPredictions(demoMatchId, authToken);
+      setMyPredictions(items);
+    } catch {
+      // Non-fatal
+    }
+  }, [demoMatchId, authToken]);
+
+  const refreshMyPredictionsRef = useRef(refreshMyPredictions);
+  refreshMyPredictionsRef.current = refreshMyPredictions;
+
+  useEffect(() => {
+    void refreshMyPredictions();
+  }, [refreshMyPredictions, currentEdition]);
 
   const refreshLeaderboard = useCallback(async () => {
     if (!demoMatchId) {
@@ -528,6 +550,7 @@ export function App() {
 
           if (msg.type === 'leaderboard') {
             setStreamStore((prev) => (prev ? applyLeaderboardEvent(prev, msg) : prev));
+            void refreshMyPredictionsRef.current();
             return;
           }
 
@@ -667,6 +690,7 @@ export function App() {
         edition: draft.edition,
       });
       setLockedPrediction(record);
+      setMyPredictions((prev) => [record, ...prev.filter((p) => p.id !== record.id)]);
       setPredictionEvaluation(null);
       setPendingPredictionDraft(null);
       clearPredictionDraft();
@@ -1060,6 +1084,8 @@ export function App() {
                   }}
                   onSubmitAction={() => void handlePredictionAction()}
                   lockedPrediction={lockedPrediction}
+                  myPredictions={myPredictions}
+                  leaderboardEntries={leaderboardEntries}
                   feedback={predictionFeedback}
                   submitting={predictionSubmitting}
                   isOffline={isOffline}
