@@ -1,0 +1,17 @@
+{
+  "name": "Krikbuzz Live",
+  "short_name": "Krikbuzz",
+  "description": "Mobile-first live cricket match centre resilient to unreliable networks.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090D11",
+  "theme_color": "#090D11",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

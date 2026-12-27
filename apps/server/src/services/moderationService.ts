@@ -198,7 +198,7 @@ export async function moderateChatMessage(
   return {
     allowed: true,
     source: 'ai',
-    category: aiResult.data.category,
-    reason: aiResult.data.reason,
+    category: aiResult.data.category ?? 'clean',
+    reason: aiResult.data.reason ?? 'Allowed',
   };
 }

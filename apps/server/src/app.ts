@@ -12,6 +12,7 @@ import { createErrorHandler, notFoundHandler } from './http/errorHandler.js';
 import { createAuthRouter } from './http/routes/auth.js';
 import { createHealthRouter } from './http/routes/health.js';
 import { createMatchesRouter } from './http/routes/matches.js';
+import { createPushRouter } from './http/routes/push.js';
 import { createLlmAdapter, type LlmAdapter } from './lib/llmAdapter.js';
 import {
   createRedisEventPublisher,
@@ -129,6 +130,7 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
 
   // Public & RBAC-enforced match routes — no /v1 prefix and no auth wall for public scores
   app.use('/api', createHealthRouter(db, redis, wsHub));
+  app.use('/api', createPushRouter(redis));
   app.use(
     '/api',
     createMatchesRouter({

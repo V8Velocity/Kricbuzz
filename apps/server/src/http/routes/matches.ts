@@ -3,7 +3,6 @@ import { Router } from 'express';
 import {
   AppError,
   AskRequestSchema,
-  AskResponseSchema,
   BallsQuerySchema,
   BallsResponseSchema,
   ChatListResponseSchema,

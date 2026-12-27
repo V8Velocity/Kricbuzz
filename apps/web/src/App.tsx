@@ -14,6 +14,7 @@ import {
   type PredictionBucket,
   type PredictionRecord,
   type SanitizedUser,
+  type WsSummaryEvent,
 } from '@krikbuzz/shared';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { AskDrawer } from './components/AskDrawer';
@@ -58,6 +59,7 @@ import {
   type PredictionDraft,
   type PredictionDraftEvaluation,
 } from './lib/drafts';
+import { loadOfflinePublicSnapshot, saveOfflinePublicSnapshot } from './lib/offlineStore';
 import { buildMissedRecap, type MissedRecap } from './lib/recap';
 import {
   applyBallToStream,
@@ -106,6 +108,7 @@ export function App() {
   );
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [lastSyncedAt, setLastSyncedAt] = useState<number>(() => Date.now());
+  const [offlineSavedAt, setOfflineSavedAt] = useState<string | null>(null);
   const [isStale, setIsStale] = useState(false);
 
   // Scorecard & Analysis data (fetched from GET /api/matches/:id/scorecard)
@@ -122,6 +125,7 @@ export function App() {
   // Signature feature: "What did I miss?" recap, historical over scrubber, & persisted highlights
   const [missedRecap, setMissedRecap] = useState<MissedRecap | null>(null);
   const [historicalOver, setHistoricalOver] = useState<number | null>(null);
+  const [summaries, setSummaries] = useState<WsSummaryEvent[]>([]);
   const awayFromSeqRef = useRef<number | null>(null);
 
   const cursorRef = useRef<number>(0);
@@ -195,17 +199,27 @@ export function App() {
             setScorecard(initialSc);
           }
 
+          void saveOfflinePublicSnapshot({
+            matchId: primary.id,
+            match: primary,
+            scorecard: initialSc,
+            seq: primary.lastSeq,
+            savedAt: new Date().toISOString(),
+          });
+          setOfflineSavedAt(null);
+
           cursorRef.current = primary.lastSeq;
           saveStoredMatchCursor(primary.id, primary.lastSeq);
-          const initialStore = createInitialStreamStore({
-            match: primary,
-            recentBalls,
-            chatMessages: initialChat,
-            leaderboard: initialLb,
-          });
-          setStreamStore({
-            ...initialStore,
-            summaries: initialHighlights.map((h) => ({
+          setStreamStore(
+            createInitialStreamStore({
+              match: primary,
+              recentBalls,
+              chatMessages: initialChat,
+              leaderboard: initialLb,
+            }),
+          );
+          setSummaries(
+            initialHighlights.map((h) => ({
               type: 'summary' as const,
               matchId: h.matchId,
               edition: h.edition,
@@ -216,7 +230,7 @@ export function App() {
               asOfSeq: h.asOfSeq,
               serverTime: h.createdAt,
             })),
-          });
+          );
         }
 
         if (!controller.signal.aborted) {
@@ -226,7 +240,26 @@ export function App() {
         }
       } catch (err) {
         if (!controller.signal.aborted) {
-          setError(err instanceof Error ? err.message : 'Unable to reach Krikbuzz Live API');
+          const cached = await loadOfflinePublicSnapshot('demo');
+          if (cached) {
+            setMatches([cached.match]);
+            if (cached.scorecard) {
+              setScorecard(cached.scorecard);
+            }
+            cursorRef.current = cached.seq;
+            setStreamStore(
+              createInitialStreamStore({
+                match: cached.match,
+                recentBalls: [],
+                chatMessages: [],
+                leaderboard: [],
+              }),
+            );
+            setOfflineSavedAt(cached.savedAt);
+            setConnectionState('offline');
+          } else {
+            setError(err instanceof Error ? err.message : 'Unable to reach Krikbuzz Live API');
+          }
         }
       } finally {
         if (!controller.signal.aborted) {
@@ -593,6 +626,17 @@ export function App() {
 
           if (msg.type === 'summary') {
             setStreamStore((prev) => (prev ? applySummaryEvent(prev, msg) : prev));
+            setSummaries((prev) => [
+              msg,
+              ...prev.filter(
+                (s) =>
+                  !(
+                    s.edition === msg.edition &&
+                    s.innings === msg.innings &&
+                    s.language === msg.language
+                  ),
+              ),
+            ]);
           }
         } catch {
           // Ignore unparseable frames safely
@@ -941,8 +985,11 @@ export function App() {
             className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5484D]/50 bg-red-950/35 px-4 py-2.5 text-xs text-red-100"
           >
             <span>
-              You are offline — showing last synced score at seq #{currentSeq}. Stream resumes
-              automatically when back online.
+              You are offline — showing last synced score at seq #{currentSeq}
+              {offlineSavedAt
+                ? ` (Last updated ${new Date(offlineSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`
+                : ''}
+              . Stream resumes automatically when back online.
             </span>
           </div>
         )}
@@ -1051,9 +1098,7 @@ export function App() {
               )}
 
               {/* Grounded 3-item Innings Highlights (English / Hinglish) */}
-              {streamStore && streamStore.summaries.length > 0 && (
-                <InningsHighlightsCard summaries={streamStore.summaries} />
-              )}
+              {summaries.length > 0 && <InningsHighlightsCard summaries={summaries} />}
 
               {/* Desktop Leaderboard focus OR Match sub-tabs */}
               {desktopSection === 'leaderboard' ? (
@@ -1150,12 +1195,16 @@ export function App() {
                             type="button"
                             onClick={() => {
                               const fromSeq = Math.max(0, demoMatch.lastSeq - 12);
-                              const recap = buildMissedRecap(ballFeed, fromSeq, 'manual_last_12');
-                              if (recap) {
-                                setMissedRecap(recap);
-                              }
+                              void fetchBallsSince(demoMatch.id, fromSeq)
+                                .then((recent) => {
+                                  const recap = buildMissedRecap(recent, fromSeq, 'manual_last_12');
+                                  if (recap) {
+                                    setMissedRecap(recap);
+                                  }
+                                })
+                                .catch(() => undefined);
                             }}
-                            disabled={ballFeed.length === 0}
+                            disabled={demoMatch.lastSeq === 0}
                             className="rounded-lg border border-limeAccent/45 bg-limeAccent/10 px-2.5 py-1 text-[11px] font-bold text-limeAccent hover:bg-limeAccent/20 disabled:opacity-40"
                           >
                             Last 12 balls recap

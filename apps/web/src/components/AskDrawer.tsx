@@ -20,6 +20,40 @@ const STARTER_PROMPTS = [
   'What is the weather forecast?',
 ];
 
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 export function AskDrawer({
   open,
   matchId,
@@ -35,8 +69,13 @@ export function AskDrawer({
   const [history, setHistory] = useState<
     Array<{ q: string; res: AskResponse; answeredAt: string }>
   >([]);
+  const [voiceLang, setVoiceLang] = useState<'en-IN' | 'hi-IN'>('en-IN');
+  const [listening, setListening] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
+  const voiceSupported = getSpeechRecognitionCtor() !== null;
 
   useEffect(() => {
     if (!open) {
@@ -78,6 +117,63 @@ export function AskDrawer({
     } finally {
       setSubmitting(false);
     }
+  }
+
+  function toggleVoiceCapture() {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setVoiceStatus('Voice capture is unavailable in this browser. Type your question below.');
+      return;
+    }
+
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    try {
+      const rec = new Ctor();
+      rec.lang = voiceLang;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      rec.onresult = (ev) => {
+        const transcript = Array.from({ length: ev.results.length }, (_, i) => ev.results[i]?.[0]?.transcript ?? '')
+          .join(' ')
+          .trim();
+        if (transcript) {
+          setQuestion(transcript);
+        }
+      };
+      rec.onerror = (ev) => {
+        setListening(false);
+        setVoiceStatus(
+          ev.error === 'not-allowed'
+            ? 'Microphone permission denied. You can still type your question below.'
+            : 'Voice capture stopped. Edit or type your question below.',
+        );
+      };
+      rec.onend = () => {
+        setListening(false);
+      };
+      recognitionRef.current = rec;
+      setVoiceStatus('Listening… transcript appears in the input box so you can edit before sending.');
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+      setVoiceStatus('Unable to start microphone. Type your question below.');
+    }
+  }
+
+  function readAnswerAloud(text: string) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = voiceLang;
+    window.speechSynthesis.speak(utter);
   }
 
   function handleFormSubmit(e: FormEvent<HTMLFormElement>) {
@@ -184,6 +280,15 @@ export function AskDrawer({
                             : 'Verified Deterministic'}
                       </span>
                     )}
+                    {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                      <button
+                        type="button"
+                        onClick={() => readAnswerAloud(item.res.answer)}
+                        className="rounded border border-slate-700 bg-panel px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-white"
+                      >
+                        🔊 Read aloud
+                      </button>
+                    )}
                   </div>
                   {item.res.evidence && item.res.evidence.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -209,6 +314,38 @@ export function AskDrawer({
         </div>
 
         <form onSubmit={handleFormSubmit} className="border-t border-slate-800 bg-canvas/70 p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-1">
+              <span className="text-slate-400">Voice:</span>
+              {(['en-IN', 'hi-IN'] as const).map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setVoiceLang(code)}
+                  className={`rounded px-2 py-0.5 font-semibold ${
+                    voiceLang === code
+                      ? 'bg-limeAccent/20 text-limeAccent'
+                      : 'border border-slate-700 bg-panel text-slate-400'
+                  }`}
+                >
+                  {code === 'en-IN' ? 'English (IN)' : 'Hindi'}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={isOffline || !voiceSupported}
+              onClick={toggleVoiceCapture}
+              className={`rounded-lg border px-2.5 py-1 font-bold transition disabled:opacity-40 ${
+                listening
+                  ? 'border-[#E5484D] bg-[#E5484D]/20 text-red-100'
+                  : 'border-slate-700 bg-panel text-slate-200 hover:border-limeAccent hover:text-limeAccent'
+              }`}
+            >
+              {!voiceSupported ? 'Mic unsupported' : listening ? '■ Stop mic' : '🎤 Speak'}
+            </button>
+          </div>
+          {voiceStatus && <p className="mb-2 text-[11px] text-slate-400">{voiceStatus}</p>}
           <div className="flex gap-2">
             <label htmlFor="ask-match-input" className="sr-only">
               Ask a question about this match

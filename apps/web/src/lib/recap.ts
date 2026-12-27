@@ -1,4 +1,17 @@
-import type { Delivery } from '@krikbuzz/shared';
+import type { DeliveryOutcome } from '@krikbuzz/shared';
+
+export interface RecapBallInput {
+  seq: number;
+  edition: number;
+  innings: number;
+  over: number;
+  ballInOver: number;
+  legalBall: boolean;
+  outcome: DeliveryOutcome;
+  commentaryText: string;
+  snapshot?: { battingTeamCode: string };
+  battingTeamCode?: string;
+}
 
 export interface RecapMoment {
   seq: number;
@@ -46,7 +59,7 @@ export interface MissedRecap {
  * - Produces tappable moments for every missed wicket, four, and six.
  */
 export function buildMissedRecap(
-  balls: Delivery[],
+  balls: RecapBallInput[],
   fromSeq: number,
   mode: 'missed' | 'manual_last_12' = 'missed',
 ): MissedRecap | null {
@@ -65,7 +78,7 @@ export function buildMissedRecap(
       current = {
         edition: ball.edition,
         innings: ball.innings,
-        battingTeamCode: ball.snapshot.battingTeamCode,
+        battingTeamCode: ball.snapshot?.battingTeamCode ?? ball.battingTeamCode ?? 'LIVE',
         deliveriesCount: 0,
         legalBalls: 0,
         runs: 0,

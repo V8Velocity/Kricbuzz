@@ -172,7 +172,6 @@ export async function processPendingCommentaryJobs(
           .set({
             status: 'completed',
             lastError: 'LLM_PROVIDER=none; kept deterministic commentary',
-            completedAt: new Date(),
             updatedAt: new Date(),
           })
           .where(eq(commentaryJobs.id, job.id));
@@ -256,7 +255,6 @@ export async function processPendingCommentaryJobs(
         .set({
           status: 'completed',
           lastError: null,
-          completedAt: new Date(),
           updatedAt: new Date(),
         })
         .where(eq(commentaryJobs.id, job.id));

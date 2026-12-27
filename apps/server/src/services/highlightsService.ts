@@ -2,9 +2,10 @@ import { and, asc, eq } from 'drizzle-orm';
 import {
   formatCompletedOvers,
   WsSummaryEventSchema,
-  type HighlightItem,
   type WsSummaryEvent,
 } from '@krikbuzz/shared';
+
+type HighlightItem = WsSummaryEvent['items'][number];
 import type { AppDatabase } from '../db/client.js';
 import { deliveries, highlights, innings, matches } from '../db/schema.js';
 import type { LlmAdapter } from '../lib/llmAdapter.js';
