@@ -12,8 +12,13 @@ import { createErrorHandler, notFoundHandler } from './http/errorHandler.js';
 import { createAuthRouter } from './http/routes/auth.js';
 import { createHealthRouter } from './http/routes/health.js';
 import { createMatchesRouter } from './http/routes/matches.js';
+import {
+  createRedisEventPublisher,
+  createRedisEventSubscriber,
+  type RealtimePublisher,
+} from './lib/realtimeBus.js';
 import type { RedisHandle } from './lib/redis.js';
-import { WebSocketHub } from './ws/hub.js';
+import { WebSocketHub, type WebSocketHubOptions } from './ws/hub.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -24,12 +29,28 @@ export interface CreateAppOptions {
   logger: Logger;
   serveStaticWeb?: boolean;
   rateLimitNamespace?: string;
+  eventBusNamespace?: string;
+  /** Disable automatic Redis pub/sub subscription (useful in unit tests without Redis). */
+  enableRedisSubscriber?: boolean;
+  wsHubOptions?: Partial<
+    Pick<
+      WebSocketHubOptions,
+      | 'heartbeatMs'
+      | 'replayBatchSize'
+      | 'maxBufferEvents'
+      | 'maxSendQueueSize'
+      | 'maxBufferedBytes'
+      | 'onBeforeReplayQuery'
+    >
+  >;
 }
 
 export interface RunningHubApp {
   app: Express;
   server: http.Server;
   wsHub: WebSocketHub;
+  publisher: RealtimePublisher;
+  ready: Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -37,6 +58,7 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
   const { db, redis, env, logger } = options;
   const allowedOrigins = parseAllowedOrigins(env.CORS_ORIGIN);
   const rateLimitNamespace = options.rateLimitNamespace ?? 'krikbuzz';
+  const eventBusNamespace = options.eventBusNamespace ?? 'default';
 
   const app = express();
   app.disable('x-powered-by');
@@ -59,6 +81,32 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
       credentials: false,
     }),
   );
+
+  // Create HTTP server & WebSocketHub first so REST routes can immediately broadcast post-commit events
+  const server = http.createServer(app);
+  const wsHub = new WebSocketHub({
+    server,
+    db,
+    allowedOrigins,
+    logger,
+    ...options.wsHubOptions,
+  });
+
+  const publisher = createRedisEventPublisher(redis, logger, eventBusNamespace);
+  const subscriber =
+    options.enableRedisSubscriber === false
+      ? null
+      : createRedisEventSubscriber({
+          redis,
+          logger,
+          namespace: eventBusNamespace,
+          ignoreOriginId: publisher.originId,
+          onEvent: (matchId, event) => {
+            wsHub.broadcast(matchId, event);
+          },
+        });
+
+  const ready = subscriber ? subscriber.start().then(() => undefined) : Promise.resolve();
 
   // Mount auth routes with their own stricter 8kb JSON limit and rate limiter
   app.use(
@@ -83,6 +131,8 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
       redis,
       env,
       rateLimitNamespace,
+      publisher,
+      localBroadcast: (matchId, event) => wsHub.broadcast(matchId, event),
     }),
   );
 
@@ -101,15 +151,10 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
   app.use('/api', notFoundHandler);
   app.use(createErrorHandler(logger));
 
-  const server = http.createServer(app);
-  const wsHub = new WebSocketHub({
-    server,
-    db,
-    allowedOrigins,
-    logger,
-  });
-
   const close = async () => {
+    if (subscriber) {
+      await subscriber.close();
+    }
     await wsHub.close();
     if (server.listening) {
       await new Promise<void>((resolve, reject) => {
@@ -124,5 +169,5 @@ export function createHubApp(options: CreateAppOptions): RunningHubApp {
     }
   };
 
-  return { app, server, wsHub, close };
+  return { app, server, wsHub, publisher, ready, close };
 }

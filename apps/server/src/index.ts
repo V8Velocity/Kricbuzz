@@ -20,6 +20,8 @@ async function main(): Promise<void> {
     logger,
   });
 
+  await hubApp.ready;
+
   await new Promise<void>((resolve) => {
     hubApp.server.listen(env.PORT, env.HOST, () => {
       logger.info(

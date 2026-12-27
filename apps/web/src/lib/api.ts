@@ -2,17 +2,21 @@ import {
   ApiErrorResponseSchema,
   AuthMeResponseSchema,
   AuthResponseSchema,
+  BallsResponseSchema,
   ChatListResponseSchema,
   CreateChatResponseSchema,
   CreatePredictionResponseSchema,
   HealthResponseSchema,
+  LeaderboardResponseSchema,
   MatchDetailResponseSchema,
   MatchesListResponseSchema,
   type AppErrorCode,
   type AuthResponse,
   type ChatMessage,
   type CreatePredictionRequest,
+  type Delivery,
   type HealthResponse,
+  type LeaderboardResponse,
   type LoginRequest,
   type MatchSummary,
   type PredictionRecord,
@@ -211,6 +215,41 @@ export async function postChatMessage(
   }
   const json: unknown = await response.json();
   return CreateChatResponseSchema.parse(json).message;
+}
+
+export async function fetchBallsSince(
+  matchId: string,
+  since: number,
+  signal?: AbortSignal,
+): Promise<Delivery[]> {
+  const safeSince = Math.max(0, Math.floor(since));
+  const response = await fetch(
+    `/api/matches/${encodeURIComponent(matchId)}/balls?since=${safeSince}`,
+    {
+      headers: { Accept: 'application/json' },
+      signal,
+    },
+  );
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  const json: unknown = await response.json();
+  return BallsResponseSchema.parse(json).balls;
+}
+
+export async function fetchLeaderboard(
+  matchId: string,
+  signal?: AbortSignal,
+): Promise<LeaderboardResponse> {
+  const response = await fetch(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  const json: unknown = await response.json();
+  return LeaderboardResponseSchema.parse(json);
 }
 
 /**

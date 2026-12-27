@@ -16,12 +16,18 @@ import {
   MatchesListResponseSchema,
   SimulateRequestSchema,
   SimulateResponseSchema,
+  WsChatEventSchema,
+  type WsServerEvent,
 } from '@krikbuzz/shared';
 import type { ServerEnv } from '../../config/env.js';
 import type { AppDatabase } from '../../db/client.js';
 import { chatMessages, deliveries, predictions, users } from '../../db/schema.js';
+import type { RealtimePublisher } from '../../lib/realtimeBus.js';
 import type { RedisHandle } from '../../lib/redis.js';
-import { advanceMatchDelivery } from '../../services/deliveryService.js';
+import {
+  advanceMatchDelivery,
+  dispatchCommittedBallEvent,
+} from '../../services/deliveryService.js';
 import { getMatchById, listMatches } from '../../services/matchService.js';
 import {
   createOptionalAuthMiddleware,
@@ -35,6 +41,8 @@ export interface MatchesRouterOptions {
   redis: RedisHandle;
   env: ServerEnv;
   rateLimitNamespace: string;
+  publisher?: RealtimePublisher;
+  localBroadcast?: (matchId: string, event: WsServerEvent) => void;
 }
 
 function isPgUniqueViolation(err: unknown): boolean {
@@ -55,7 +63,7 @@ function readMatchId(param: string | string[] | undefined): string {
 }
 
 export function createMatchesRouter(options: MatchesRouterOptions): Router {
-  const { db, redis, env, rateLimitNamespace } = options;
+  const { db, redis, env, rateLimitNamespace, publisher, localBroadcast } = options;
   const router = Router();
   const optionalAuth = createOptionalAuthMiddleware(db);
   const requireAuth = createRequireAuthMiddleware(db);
@@ -392,6 +400,20 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
             createdAt: inserted.createdAt.toISOString(),
           },
         });
+
+        const wsChatEvent = WsChatEventSchema.parse({
+          type: 'chat',
+          matchId: match.id,
+          message: payload.message,
+          serverTime: new Date().toISOString(),
+        });
+        if (localBroadcast) {
+          localBroadcast(match.id, wsChatEvent);
+        }
+        if (publisher) {
+          void publisher.publish(match.id, wsChatEvent);
+        }
+
         res.status(201).json(payload);
       } catch (err) {
         next(err);
@@ -427,6 +449,14 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
         if (result.status !== 'advanced') {
           throw new AppError('CONFLICT', 'Unable to advance simulation tick.');
         }
+
+        // Broadcast committed ball immediately without blocking on any model call
+        await dispatchCommittedBallEvent({
+          db,
+          event: result.wsBallEvent,
+          publisher,
+          localBroadcast,
+        });
 
         const payload = SimulateResponseSchema.parse({
           accepted: true,

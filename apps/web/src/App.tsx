@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   WsServerEventSchema,
   type AuthResponse,
-  type ChatMessage,
   type HealthResponse,
   type MatchSummary,
   type PredictionBucket,
@@ -14,8 +13,10 @@ import { AuthDialog, type AuthDialogMode } from './components/AuthDialog';
 import {
   ApiClientError,
   buildMatchWsUrl,
+  fetchBallsSince,
   fetchChatMessages,
   fetchHealth,
+  fetchLeaderboard,
   fetchMatchById,
   fetchMatches,
   fetchMe,
@@ -38,16 +39,40 @@ import {
   type PredictionDraft,
   type PredictionDraftEvaluation,
 } from './lib/drafts';
+import {
+  applyBallToStream,
+  applyChatEvent,
+  applyCommentaryPatch,
+  applyLeaderboardEvent,
+  applyRepairedBallsToStream,
+  applySummaryEvent,
+  computeReconnectDelayMs,
+  createInitialStreamStore,
+  saveStoredMatchCursor,
+  STREAM_STATUS_LABELS,
+  type MatchStreamStore,
+  type StreamConnectionState,
+} from './lib/streamState';
 
-type WsConnectionState = 'connecting' | 'connected' | 'closed' | 'error';
+const INITIAL_RECENT_BALL_WINDOW = 24;
 
 export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [matches, setMatches] = useState<MatchSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [wsState, setWsState] = useState<WsConnectionState>('connecting');
+
+  // Realtime stream state (consistent snapshot + contiguous cursor + backoff reconnect)
+  const [streamStore, setStreamStore] = useState<MatchStreamStore | null>(null);
+  const [connectionState, setConnectionState] = useState<StreamConnectionState>(() =>
+    typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'reconnecting',
+  );
   const [wsHello, setWsHello] = useState<WsHelloEvent | null>(null);
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+
+  const cursorRef = useRef<number>(0);
+  const hadConnectedOnceRef = useRef<boolean>(false);
+  const gapRepairInFlightRef = useRef<boolean>(false);
 
   // Auth state (optional for watching; required for predictions & posting chat)
   const [authToken, setAuthToken] = useState<string | null>(() => loadAuthToken());
@@ -68,14 +93,13 @@ export function App() {
   const [predictionSubmitting, setPredictionSubmitting] = useState(false);
 
   // Chat state & guest draft preservation
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatText, setChatText] = useState<string>(() => loadChatDraft()?.text ?? '');
   const [pendingChatDraft, setPendingChatDraft] = useState<ChatDraft | null>(() => loadChatDraft());
   const [chatConfirmPending, setChatConfirmPending] = useState(false);
   const [chatFeedback, setChatFeedback] = useState<string | null>(null);
   const [chatSubmitting, setChatSubmitting] = useState(false);
 
-  // Initial public match load (never blocked by authentication)
+  // Initial public match load (starts from consistent snapshot without reading entire ball history)
   useEffect(() => {
     const controller = new AbortController();
 
@@ -89,6 +113,31 @@ export function App() {
         ]);
         setHealth(healthData);
         setMatches(matchesData);
+
+        const primary = matchesData.find((m) => m.id === 'demo') ?? matchesData[0];
+        if (primary) {
+          const recentSince = Math.max(0, primary.lastSeq - INITIAL_RECENT_BALL_WINDOW);
+          const [recentBalls, initialChat, initialLb] = await Promise.all([
+            primary.lastSeq > 0
+              ? fetchBallsSince(primary.id, recentSince, controller.signal).catch(() => [])
+              : Promise.resolve([]),
+            fetchChatMessages(primary.id, controller.signal).catch(() => []),
+            fetchLeaderboard(primary.id, controller.signal)
+              .then((r) => r.entries)
+              .catch(() => []),
+          ]);
+
+          cursorRef.current = primary.lastSeq;
+          saveStoredMatchCursor(primary.id, primary.lastSeq);
+          setStreamStore(
+            createInitialStreamStore({
+              match: primary,
+              recentBalls,
+              chatMessages: initialChat,
+              leaderboard: initialLb,
+            }),
+          );
+        }
       } catch (err) {
         if (!controller.signal.aborted) {
           setError(err instanceof Error ? err.message : 'Unable to reach Krikbuzz Live API');
@@ -129,64 +178,262 @@ export function App() {
     return () => controller.abort();
   }, [authToken]);
 
-  const demoMatch = matches.find((m) => m.id === 'demo') ?? matches[0] ?? null;
-  const demoMatchId = demoMatch?.id ?? null;
-  const demoMatchSeq = demoMatch?.lastSeq ?? 0;
+  const demoMatchBase = matches.find((m) => m.id === 'demo') ?? matches[0] ?? null;
+  const demoMatchId = demoMatchBase?.id ?? null;
 
-  // Load public chat history for the active match
-  useEffect(() => {
-    if (!demoMatchId) {
-      return;
-    }
-    const controller = new AbortController();
-    fetchChatMessages(demoMatchId, controller.signal)
-      .then((messages) => {
-        if (!controller.signal.aborted) {
-          setChatMessages(messages);
+  // Derive live match view from consistent streamStore snapshot when available
+  const demoMatch: MatchSummary | null =
+    demoMatchBase && streamStore && streamStore.matchId === demoMatchBase.id
+      ? {
+          ...demoMatchBase,
+          lastSeq: streamStore.lastContiguousSeq,
+          currentEdition: streamStore.snapshot.edition,
+          currentInnings: streamStore.snapshot.innings,
+          status: streamStore.snapshot.status,
+          nextPrediction: streamStore.snapshot.nextPrediction,
+          snapshot: streamStore.snapshot,
         }
-      })
-      .catch(() => {
-        // Non-fatal in skeleton view
-      });
-    return () => controller.abort();
-  }, [demoMatchId]);
+      : demoMatchBase;
 
-  // Native same-origin WebSocket stream
-  useEffect(() => {
-    if (!demoMatchId) {
-      return;
-    }
+  // Restore chat, leaderboard, and recent commentary patches after a disconnect
+  const restoreNonBallStateAfterReconnect = useCallback(async (matchId: string) => {
+    const recentSince = Math.max(0, cursorRef.current - INITIAL_RECENT_BALL_WINDOW);
+    const [restoredChat, restoredLb, recentBalls] = await Promise.all([
+      fetchChatMessages(matchId).catch(() => null),
+      fetchLeaderboard(matchId)
+        .then((r) => r.entries)
+        .catch(() => null),
+      fetchBallsSince(matchId, recentSince).catch(() => null),
+    ]);
 
-    setWsState('connecting');
-    const socket = new WebSocket(buildMatchWsUrl(demoMatchId, demoMatchSeq));
-
-    socket.addEventListener('open', () => {
-      setWsState('connected');
-    });
-
-    socket.addEventListener('message', (event) => {
-      try {
-        const parsed = WsServerEventSchema.safeParse(JSON.parse(String(event.data)));
-        if (parsed.success && parsed.data.type === 'hello') {
-          setWsHello(parsed.data);
-        }
-      } catch {
-        // Ignore unparseable frames in skeleton view
+    setStreamStore((prev) => {
+      if (!prev || prev.matchId !== matchId) {
+        return prev;
       }
+      let next = prev;
+      if (recentBalls) {
+        next = applyRepairedBallsToStream(next, recentBalls);
+        cursorRef.current = next.lastContiguousSeq;
+        saveStoredMatchCursor(matchId, next.lastContiguousSeq);
+      }
+      return {
+        ...next,
+        chatMessages: restoredChat ?? next.chatMessages,
+        leaderboard: restoredLb ?? next.leaderboard,
+      };
     });
+  }, []);
 
-    socket.addEventListener('error', () => {
-      setWsState('error');
-    });
+  // Native WebSocket lifecycle with exponential backoff + jitter, gap repair, and offline handling
+  useEffect(() => {
+    if (!demoMatchId) {
+      return;
+    }
 
-    socket.addEventListener('close', () => {
-      setWsState((prev) => (prev === 'error' ? 'error' : 'closed'));
-    });
+    const matchId = demoMatchId;
+    let disposed = false;
+    let socket: WebSocket | null = null;
+    let retryTimer: number | null = null;
+    let attempt = 0;
+
+    const triggerGapRepair = async (fromSeq: number) => {
+      if (gapRepairInFlightRef.current || disposed) {
+        return;
+      }
+      gapRepairInFlightRef.current = true;
+      setConnectionState('catching_up');
+      try {
+        const repaired = await fetchBallsSince(matchId, fromSeq);
+        if (disposed) {
+          return;
+        }
+        setStreamStore((prev) => {
+          if (!prev || prev.matchId !== matchId) {
+            return prev;
+          }
+          const next = applyRepairedBallsToStream(prev, repaired);
+          cursorRef.current = next.lastContiguousSeq;
+          saveStoredMatchCursor(matchId, next.lastContiguousSeq);
+          return next;
+        });
+        setConnectionState((prev) => (prev === 'offline' ? 'offline' : 'live'));
+      } catch {
+        // Reconnect cycle will repair via ?since=<lastContiguousSeq>
+      } finally {
+        gapRepairInFlightRef.current = false;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (disposed) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setConnectionState('offline');
+        return;
+      }
+      setConnectionState('reconnecting');
+      const delayMs = computeReconnectDelayMs(attempt);
+      attempt += 1;
+      setReconnectAttempt(attempt);
+      retryTimer = window.setTimeout(() => {
+        connect();
+      }, delayMs);
+    };
+
+    const connect = () => {
+      if (disposed) {
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setConnectionState('offline');
+        return;
+      }
+
+      const since = cursorRef.current;
+      const ws = new WebSocket(buildMatchWsUrl(matchId, since));
+      socket = ws;
+
+      ws.addEventListener('open', () => {
+        if (disposed) {
+          ws.close();
+          return;
+        }
+        const isReconnect = hadConnectedOnceRef.current;
+        hadConnectedOnceRef.current = true;
+        attempt = 0;
+        setReconnectAttempt(0);
+
+        if (isReconnect) {
+          setConnectionState('catching_up');
+          void restoreNonBallStateAfterReconnect(matchId);
+        } else {
+          setConnectionState('live');
+        }
+      });
+
+      ws.addEventListener('message', (event) => {
+        if (disposed) {
+          return;
+        }
+        try {
+          const parsed = WsServerEventSchema.safeParse(JSON.parse(String(event.data)));
+          if (!parsed.success) {
+            return;
+          }
+          const msg = parsed.data;
+
+          if (msg.type === 'hello') {
+            setWsHello(msg);
+            if (msg.lastSeq > cursorRef.current) {
+              setConnectionState('catching_up');
+            } else {
+              setConnectionState('live');
+            }
+            setStreamStore((prev) =>
+              prev && prev.matchId === matchId
+                ? { ...prev, targetCatchUpSeq: Math.max(prev.targetCatchUpSeq, msg.lastSeq) }
+                : prev,
+            );
+            return;
+          }
+
+          if (msg.type === 'ball') {
+            let detectedGapFrom: number | undefined;
+            setStreamStore((prev) => {
+              if (!prev || prev.matchId !== matchId) {
+                return prev;
+              }
+              const outcome = applyBallToStream(prev, msg);
+              if (outcome.status === 'gap_detected' && outcome.gapFromSeq !== undefined) {
+                detectedGapFrom = outcome.gapFromSeq;
+              }
+              if (outcome.status === 'applied') {
+                cursorRef.current = outcome.store.lastContiguousSeq;
+                saveStoredMatchCursor(matchId, outcome.store.lastContiguousSeq);
+                if (outcome.store.lastContiguousSeq >= outcome.store.targetCatchUpSeq) {
+                  setConnectionState('live');
+                }
+              }
+              return outcome.store;
+            });
+
+            if (detectedGapFrom !== undefined) {
+              void triggerGapRepair(detectedGapFrom);
+            }
+            return;
+          }
+
+          if (msg.type === 'commentary') {
+            setStreamStore((prev) => (prev ? applyCommentaryPatch(prev, msg) : prev));
+            return;
+          }
+
+          if (msg.type === 'chat') {
+            setStreamStore((prev) => (prev ? applyChatEvent(prev, msg) : prev));
+            return;
+          }
+
+          if (msg.type === 'leaderboard') {
+            setStreamStore((prev) => (prev ? applyLeaderboardEvent(prev, msg) : prev));
+            return;
+          }
+
+          if (msg.type === 'summary') {
+            setStreamStore((prev) => (prev ? applySummaryEvent(prev, msg) : prev));
+          }
+        } catch {
+          // Ignore unparseable frames safely
+        }
+      });
+
+      ws.addEventListener('close', () => {
+        if (!disposed) {
+          scheduleReconnect();
+        }
+      });
+
+      ws.addEventListener('error', () => {
+        if (!disposed && ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
+      });
+    };
+
+    const handleOffline = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      setConnectionState('offline');
+      socket?.close();
+    };
+
+    const handleOnline = () => {
+      if (disposed) {
+        return;
+      }
+      attempt = 0;
+      setReconnectAttempt(0);
+      setConnectionState('reconnecting');
+      connect();
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
+    connect();
 
     return () => {
-      socket.close();
+      disposed = true;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      socket?.close();
     };
-  }, [demoMatchId, demoMatchSeq]);
+  }, [demoMatchId, restoreNonBallStateAfterReconnect]);
 
   const openAuthModal = useCallback((mode: AuthDialogMode, notice: string | null = null) => {
     setAuthDialogMode(mode);
@@ -322,7 +569,16 @@ export function App() {
     setChatFeedback(null);
     try {
       const created = await postChatMessage(matchId, authToken, text);
-      setChatMessages((prev) => [...prev, created]);
+      setStreamStore((prev) =>
+        prev
+          ? applyChatEvent(prev, {
+              type: 'chat',
+              matchId,
+              message: created,
+              serverTime: created.createdAt,
+            })
+          : prev,
+      );
       setChatText('');
       setPendingChatDraft(null);
       setChatConfirmPending(false);
@@ -359,6 +615,18 @@ export function App() {
     await executeChatSend(demoMatch.id, trimmed);
   }
 
+  const chatMessages = streamStore?.chatMessages ?? [];
+  const ballFeed = streamStore?.balls ?? [];
+
+  const statusDotClass =
+    connectionState === 'live'
+      ? 'bg-limeAccent'
+      : connectionState === 'catching_up'
+        ? 'bg-sky-400 animate-pulse'
+        : connectionState === 'reconnecting'
+          ? 'bg-amber-400 animate-pulse'
+          : 'bg-wicketRed';
+
   return (
     <div className="min-h-screen bg-canvas text-slate-100">
       <header className="border-b border-slate-800/80 bg-panel/90 backdrop-blur">
@@ -376,7 +644,7 @@ export function App() {
                 KRIKBUZZ <span className="text-limeAccent">LIVE</span>
               </span>
               <p className="text-[11px] uppercase tracking-widest text-slate-400">
-                Phase 02 · Auth &amp; Roles
+                Realtime Match Centre
               </p>
             </div>
           </div>
@@ -390,17 +658,16 @@ export function App() {
               />
               API: {health?.status === 'ok' ? 'ok' : loading ? 'checking' : 'error'}
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-canvas px-2.5 py-1 text-slate-300">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  wsState === 'connected'
-                    ? 'bg-limeAccent'
-                    : wsState === 'connecting'
-                      ? 'bg-amber-400'
-                      : 'bg-wicketRed'
-                }`}
-              />
-              WS: {wsState}
+            <span
+              role="status"
+              aria-live="polite"
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-canvas px-2.5 py-1 text-slate-200"
+            >
+              <span className={`h-2 w-2 rounded-full ${statusDotClass}`} />
+              {STREAM_STATUS_LABELS[connectionState]}
+              {connectionState === 'reconnecting' && reconnectAttempt > 0
+                ? ` (#${reconnectAttempt})`
+                : ''}
             </span>
 
             {currentUser ? (
@@ -474,7 +741,7 @@ export function App() {
                     <span className="rounded bg-limeAccent/15 px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-limeAccent">
                       {demoMatch.simulationLabel}
                     </span>
-                    <span className="text-xs text-slate-400">
+                    <span className="text-xs tabular-nums text-slate-400">
                       Edition #{demoMatch.currentEdition} · Seq {demoMatch.lastSeq}
                     </span>
                   </div>
@@ -488,7 +755,7 @@ export function App() {
                     <h1 className="font-display text-3xl font-bold tracking-wide text-white">
                       {demoMatch.title}
                     </h1>
-                    <p className="mt-1 text-sm text-slate-400">
+                    <p className="mt-1 text-sm text-slate-300">
                       {demoMatch.snapshot.situationText}
                     </p>
                   </div>
@@ -499,10 +766,36 @@ export function App() {
                     </div>
                     <div className="text-sm text-slate-400">
                       ({demoMatch.snapshot.score.oversDisplay} ov · Innings{' '}
-                      {demoMatch.currentInnings} · CRR {demoMatch.snapshot.crr.toFixed(2)})
+                      {demoMatch.currentInnings} · CRR {demoMatch.snapshot.crr.toFixed(2)}
+                      {demoMatch.snapshot.rrr !== null
+                        ? ` · RRR ${demoMatch.snapshot.rrr.toFixed(2)}`
+                        : ''}
+                      )
                     </div>
                   </div>
                 </div>
+
+                {demoMatch.snapshot.thisOver.length > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-[11px] uppercase tracking-wider text-slate-400">
+                      This over
+                    </span>
+                    {demoMatch.snapshot.thisOver.map((chip) => (
+                      <span
+                        key={chip.seq}
+                        className={`inline-flex h-7 min-w-7 items-center justify-center rounded-full px-2 text-xs font-bold tabular-nums ${
+                          chip.isWicket
+                            ? 'bg-wicketRed text-white'
+                            : chip.isBoundary
+                              ? 'bg-limeAccent text-canvas'
+                              : 'border border-slate-700 bg-canvas text-slate-200'
+                        }`}
+                      >
+                        {chip.outcomeCode}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <div className="mt-5 grid gap-3 border-t border-slate-800 pt-4 sm:grid-cols-2">
                   <div className="rounded-lg bg-canvas/80 p-3">
@@ -536,38 +829,52 @@ export function App() {
               </article>
 
               <article className="rounded-2xl border border-slate-800 bg-panel p-6">
-                <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
-                  Seeded Playing XIs
-                </h2>
-                <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                  {[demoMatch.teams.home, demoMatch.teams.away].map((team) => (
-                    <div
-                      key={team.code}
-                      className="rounded-xl border border-slate-800 bg-canvas p-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-white">
-                          {team.name} ({team.code})
-                        </span>
-                        <span className="text-xs text-slate-400">
-                          {team.players.length} players
-                        </span>
-                      </div>
-                      <ol className="mt-3 space-y-1 text-xs text-slate-300">
-                        {team.players.map((player) => (
-                          <li key={player.id} className="flex justify-between">
-                            <span>
-                              {player.battingOrder}. {player.name}
-                              {player.isCaptain ? ' (c)' : ''}
-                              {player.isWicketKeeper ? ' (wk)' : ''}
-                            </span>
-                            <span className="text-slate-500">{player.role.replace('_', ' ')}</span>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  ))}
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-300">
+                    Live Ball-by-Ball Feed
+                  </h2>
+                  <span className="text-xs tabular-nums text-slate-400">
+                    Cursor seq {streamStore?.lastContiguousSeq ?? demoMatch.lastSeq}
+                  </span>
                 </div>
+                {ballFeed.length === 0 ? (
+                  <p className="mt-3 text-xs text-slate-400">
+                    No deliveries committed yet. Start the simulator worker (
+                    <code className="text-limeAccent">npm run dev:worker</code>) to stream live
+                    deliveries.
+                  </p>
+                ) : (
+                  <ul className="mt-4 max-h-96 space-y-2 overflow-y-auto pr-1">
+                    {ballFeed.map((ball) => (
+                      <li
+                        key={ball.seq}
+                        className="flex items-start gap-3 rounded-xl border border-slate-800/90 bg-canvas/80 px-3.5 py-2.5 text-xs"
+                      >
+                        <span
+                          className={`mt-0.5 inline-flex h-6 min-w-8 shrink-0 items-center justify-center rounded-md px-1.5 font-bold tabular-nums ${
+                            ball.isWicket
+                              ? 'bg-wicketRed text-white'
+                              : ball.isBoundary
+                                ? 'bg-limeAccent text-canvas'
+                                : 'border border-slate-700 bg-panel text-slate-200'
+                          }`}
+                        >
+                          {ball.outcomeCode}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-slate-400">
+                            <span>
+                              Innings {ball.innings} · Over {ball.over}.{ball.ballInOver} (Ed #
+                              {ball.edition})
+                            </span>
+                            <span>#{ball.seq}</span>
+                          </div>
+                          <p className="mt-0.5 text-slate-200">{ball.commentaryText}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </article>
             </section>
 
@@ -781,26 +1088,28 @@ export function App() {
 
               <section className="rounded-2xl border border-slate-800 bg-panel p-5">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Same-Origin WebSocket Handshake
+                  Stream Diagnostics
                 </h2>
                 {wsHello ? (
                   <dl className="mt-3 space-y-1.5 text-xs tabular-nums">
                     <div className="flex justify-between">
-                      <dt className="text-slate-400">Match ID</dt>
-                      <dd className="text-slate-200">{wsHello.matchId}</dd>
+                      <dt className="text-slate-400">Status</dt>
+                      <dd className="text-limeAccent">{STREAM_STATUS_LABELS[connectionState]}</dd>
                     </div>
                     <div className="flex justify-between">
                       <dt className="text-slate-400">Edition</dt>
-                      <dd className="text-slate-200">{wsHello.edition}</dd>
+                      <dd className="text-slate-200">{demoMatch.currentEdition}</dd>
                     </div>
                     <div className="flex justify-between">
-                      <dt className="text-slate-400">Committed Seq</dt>
-                      <dd className="text-limeAccent">{wsHello.lastSeq}</dd>
+                      <dt className="text-slate-400">Last Contiguous Seq</dt>
+                      <dd className="text-limeAccent">
+                        {streamStore?.lastContiguousSeq ?? demoMatch.lastSeq}
+                      </dd>
                     </div>
                   </dl>
                 ) : (
                   <p className="mt-3 text-xs text-slate-400">
-                    Waiting for <code className="text-limeAccent">/ws</code> hello frame…
+                    Connecting to <code className="text-limeAccent">/ws</code>…
                   </p>
                 )}
               </section>

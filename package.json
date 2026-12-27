@@ -31,7 +31,8 @@
     "test": "npm --workspace @krikbuzz/shared run test && npm --workspace @krikbuzz/server run test && npm --workspace @krikbuzz/web run test",
     "test:unit": "npm --workspace @krikbuzz/shared run test && npm --workspace @krikbuzz/web run test",
     "test:server": "npm --workspace @krikbuzz/server run test",
-    "verify:proxy": "tsx scripts/verify-single-origin-proxy.ts"
+    "verify:proxy": "tsx scripts/verify-single-origin-proxy.ts",
+    "verify:50clients": "tsx scripts/verify-50-clients.ts"
   },
   "devDependencies": {
     "@eslint/js": "^9.22.0",

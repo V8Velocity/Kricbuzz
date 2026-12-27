@@ -4,9 +4,11 @@ import type { Logger } from 'pino';
 import { loadEnv } from '../config/env.js';
 import { createDatabase, type AppDatabase } from '../db/client.js';
 import { createLogger } from '../lib/logger.js';
+import { createRedisEventPublisher, type RealtimePublisher } from '../lib/realtimeBus.js';
 import { createRedisHandle, type RedisHandle } from '../lib/redis.js';
 import {
   advanceMatchDelivery,
+  dispatchCommittedBallEvent,
   type DeliveryTransactionHooks,
 } from '../services/deliveryService.js';
 
@@ -18,6 +20,7 @@ export interface SimulatorWorkerOptions {
   intervalMs: number;
   heartbeatMs: number;
   hooks?: DeliveryTransactionHooks;
+  eventBusNamespace?: string;
 }
 
 export interface SimulatorTickReport {
@@ -43,8 +46,15 @@ export class SimulatorWorker {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
   private inFlight = false;
+  private readonly publisher: RealtimePublisher;
 
-  constructor(private readonly options: SimulatorWorkerOptions) {}
+  constructor(private readonly options: SimulatorWorkerOptions) {
+    this.publisher = createRedisEventPublisher(
+      options.redis,
+      options.logger,
+      options.eventBusNamespace ?? 'default',
+    );
+  }
 
   public async tick(tickOptions?: { force?: boolean; now?: Date }): Promise<SimulatorTickReport> {
     const result = await advanceMatchDelivery(this.options.db, {
@@ -87,6 +97,13 @@ export class SimulatorWorker {
         phaseStatus: 'active',
       };
     }
+
+    // Immediately publish committed ball to Redis without waiting on any AI call
+    await dispatchCommittedBallEvent({
+      db: this.options.db,
+      event: result.wsBallEvent,
+      publisher: this.publisher,
+    });
 
     this.options.logger.info(
       {

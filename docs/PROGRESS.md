@@ -183,3 +183,52 @@ npm run dev
 2. **Prediction settlement consumer (Phase 06)**: `deliveryService.ts` exposes and tests the transactional `onOverSettlement` hook; actual `predictions` settlement scoring and leaderboard broadcasts plug into that hook in Phase 06.
 3. **Async AI commentary worker (Phase 08)**: `commentary_jobs` rows are durably enqueued per delivery with structured facts only; deterministic commentary renders immediately while async LLM commentary patching lands in Phase 08.
 4. **Innings 1 break duration**: Currently `innings_break` and `completed` snapshots display for one simulator interval (`2.4s`) before the next tick bowls ball 1 of Innings 2 or Edition `N+1`, ensuring the `<= 3s` continuous-delivery evaluator invariant is never violated.
+
+---
+
+## Phase 04 · Realtime Delivery and Catch-Up — COMPLETE
+
+**Completed**: 2026-12-27  
+**Environment**: Windows (`win32 10.0.26300 x64`, Node.js v22.20.0, 16 CPUs, 15.6 GB RAM, Docker PostgreSQL 16 `:5433`, Redis 7 `:6379`)
+
+### What Was Implemented
+
+1. **Race-Free Native WebSocket Hub (`apps/server/src/ws/hub.ts`)**:
+   - Registers every new `/ws?matchId=<id>&since=<seq>` socket in `buffering` mode **before** querying the committed high-water sequence `H` from PostgreSQL (`matches.last_seq`), closing the replay race explicitly.
+   - Replays `(since, H]` ascending from PostgreSQL in bounded batches (`replayBatchSize`, default `100`), emitting each delivery as an individual `type: "ball"` frame containing `matchId`, `seq`, `edition`, `innings`, `over`, `ballInOver`, `deliveryInOver`, `legalBall`, `outcome`, `commentaryText`, `commentarySource`, `snapshot`, and `serverTime`.
+   - Drains buffered live events above `H` in ascending `seq` order, deduplicates `seq <= lastSentSeq`, automatically repairs any missing `seq` gap from PostgreSQL (both during replay drain and during live mode — never skipping a ball), and switches atomically to `live` mode once the buffer is empty.
+   - Serializes writes per socket via an explicit FIFO send pump (`pumpSendQueue`), enforces bounded replay-buffer (`maxBufferEvents`), send-queue (`maxSendQueueSize`), and `bufferedAmount` limits, and closes overloaded slow consumers with retryable code `4008` (`SLOW_CONSUMER_RETRY`) so they resume cleanly from their last contiguous `seq`.
+   - Supports distinct `type` values (`ball`, `commentary`, `chat`, `leaderboard`, `summary`, plus `hello`, `pong`, `error`) while keeping all non-ball events strictly outside the delivery cursor (`lastSentSeq`).
+2. **Immediate Post-Commit Redis & Direct Fan-Out (`apps/server/src/lib/realtimeBus.ts`, `deliveryService.ts`, `worker/simulator.ts`, `app.ts`, `routes/matches.ts`)**:
+   - Publishes committed `ball` events immediately after PostgreSQL commit without any LLM call: zero-millisecond local fast path for same-hub writes (`POST /api/matches/:id/simulate`, `POST /api/matches/:id/chat`) plus Redis Pub/Sub (`krikbuzz:match-events:<ns>:<matchId>`) with `originId` self-echo suppression for cross-process fan-out from the independent `SimulatorWorker`.
+   - Marks dispatched `event_outbox` rows `published_at = now()` best-effort post-dispatch.
+3. **Resilient Web Realtime Stream Client (`apps/web/src/lib/streamState.ts`, `apps/web/src/lib/api.ts`, `apps/web/src/App.tsx`)**:
+   - Initializes from consistent REST snapshot (`GET /api/matches`) + bounded recent ball window (`lastSeq - 24`) so initial page load never reads the entire history.
+   - Tracks `lastContiguousSeq` per match, reconnects with bounded exponential backoff + jitter (`500ms -> 15s`), discards duplicates, buffers out-of-order future balls and repairs gaps via `GET /api/matches/:id/balls?since=<cursor>`.
+   - Displays explicit **Live**, **Catching up**, **Reconnecting**, and **Offline** states, responds to browser `online`/`offline` events, restores current chat, leaderboard, and recent commentary patches after every disconnect, and keeps non-ball events outside the delivery cursor.
+4. **Repeatable 50-Client Benchmark (`scripts/verify-50-clients.ts`, `docs/BENCHMARKS.md`)**:
+   - Runnable via `npm run verify:50clients`; forces a delivery mid-replay at `H=12`, disconnects 10 clients across the Innings 1 -> Innings 2 boundary and reconnects them while live balls arrive, verifies every single client's exact `seq` array against REST, and enforces zero misses/dupes/reordering plus `< 1000ms` max connected latency.
+
+### Observed Verification Evidence
+
+| Check                                             | Command                                | Observed Result                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Format & Lint                                     | `npm run format:check && npm run lint` | Passed (0 errors, 0 warnings)                                                                                                                                                                                                                                                                                                                                                                     |
+| Build & Typecheck                                 | `npm run build && npm run typecheck`   | `@krikbuzz/shared`, `@krikbuzz/server`, `@krikbuzz/web` built & typechecked cleanly                                                                                                                                                                                                                                                                                                               |
+| Shared & Web unit tests                           | `npm run test:unit`                    | Shared `8/8` passed; Web `9/9` passed (`streamState.test.ts` 3/3 + `drafts.test.ts` 4/4 + `api.test.ts` 2/2)                                                                                                                                                                                                                                                                                      |
+| Server unit + integration suite (`krikbuzz_test`) | `npm run test:server`                  | `5 passed (5)`, **`36 passed (36)`**: `phase04.realtime.integration.test.ts` (5/5: explicit replay race during `(since, H]` query, bounded multi-batch replay + live DB gap repair, slow-consumer `4008` close & clean resume, distinct non-ball events outside cursor, 50-client fan-out across innings boundary) + Phase 03 (`6/6`), Phase 02 (`10/10`), Phase 01 (`7/7`), pure reducer (`8/8`) |
+| 50-client repeatable benchmark (local loopback)   | `npm run verify:50clients`             | **PASS** — 50 clients (`10` disconnected/reconnected across Innings `1 -> 2`), `1,450/1,450` balls exact vs REST, `0` missing, `0` duplicates, `0` out-of-order, live latency `p50=152ms`, `p95=390ms`, `p99=399ms`, **`max=400ms`** (`client-47`, well under `1000ms`); full report in [docs/BENCHMARKS.md](./BENCHMARKS.md)                                                                     |
+| Vite single-origin proxy regression               | `npm run verify:proxy`                 | Verified `/api/health`, `/api/matches`, and native `/ws` via Vite proxy (`http://127.0.0.1:5173 -> http://127.0.0.1:61606`)                                                                                                                                                                                                                                                                       |
+
+### Changed / Added Files (Phase 04)
+
+- Root: `package.json`, `scripts/verify-50-clients.ts`
+- `apps/server/`: `src/lib/realtimeBus.ts`, `src/ws/hub.ts`, `src/app.ts`, `src/index.ts`, `src/services/deliveryService.ts`, `src/worker/simulator.ts`, `src/http/routes/matches.ts`, `src/phase04.realtime.integration.test.ts`
+- `apps/web/`: `src/lib/{api,streamState,streamState.test}.ts`, `src/App.tsx`
+- `docs/`: `BENCHMARKS.md`, `PROGRESS.md`
+
+### Remaining Risks & Known Gaps (Deferred to Subsequent Phases)
+
+1. **Outbox retry dispatcher & Redis interruption reconciliation (Phase 10)**: Immediate post-commit Redis publish marks `event_outbox.published_at`, and `WebSocketHub` repairs live `seq` gaps whenever a newer ball arrives; full periodic outbox retry and Redis-outage last-event reconciliation across 2 hub instances arrive in Phase 10.
+2. **Local vs hosted 50-client benchmark scope**: The recorded `400ms` max latency is measured on local loopback (`127.0.0.1`) and includes DB commit time; hosted network RTT and multi-instance fan-out benchmarks will be reported separately in Phases 10 and 12.
+3. **Broadcast UI polish (Phase 05)**: Current web client proves the full realtime stream, cursor, reconnect states, and live ball feed cleanly; broadcast visual design, responsive 320–1440px layouts, full scorecard tabs, and runs-per-over chart arrive in Phase 05.

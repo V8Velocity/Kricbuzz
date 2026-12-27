@@ -9,8 +9,10 @@ import {
   type MatchSnapshot,
   type OverBallChip,
   type Team,
+  type WsBallEvent,
 } from '@krikbuzz/shared';
 import type { AppDatabase } from '../db/client.js';
+import type { RealtimePublisher } from '../lib/realtimeBus.js';
 import {
   commentaryJobs,
   deliveries,
@@ -89,6 +91,7 @@ export type AdvanceMatchDeliveryResult =
       nextDueAt: Date;
       delivery: Delivery;
       snapshot: MatchSnapshot;
+      wsBallEvent: WsBallEvent;
       overSettlement: OverSettlementSignal | null;
       inningsCompleted: InningsCompletedSignal | null;
       matchCompleted: MatchCompletedSignal | null;
@@ -666,9 +669,45 @@ export async function advanceMatchDelivery(
       nextDueAt,
       delivery,
       snapshot: reduced.delivery.snapshot,
+      wsBallEvent,
       overSettlement: reduced.overSettlement,
       inningsCompleted: reduced.inningsCompleted,
       matchCompleted: reduced.matchCompleted,
     };
   });
+}
+
+/**
+ * Immediate post-commit dispatch path: broadcasts directly to any local hub, publishes to Redis
+ * for remote hubs, and marks the durable outbox row published asynchronously without blocking scoring.
+ */
+export async function dispatchCommittedBallEvent(params: {
+  db: AppDatabase;
+  event: WsBallEvent;
+  publisher?: RealtimePublisher;
+  localBroadcast?: (matchId: string, event: WsBallEvent) => void;
+}): Promise<void> {
+  const { db, event, publisher, localBroadcast } = params;
+  // Local fast path first (0ms latency for clients connected to the originating hub)
+  if (localBroadcast) {
+    localBroadcast(event.matchId, event);
+  }
+
+  let published = Boolean(localBroadcast);
+  if (publisher) {
+    const redisPublished = await publisher.publish(event.matchId, event);
+    published = published || redisPublished;
+  }
+
+  if (published) {
+    const dedupeKey = `ball:${event.matchId}:${event.seq}`;
+    try {
+      await db
+        .update(eventOutbox)
+        .set({ publishedAt: new Date() })
+        .where(eq(eventOutbox.dedupeKey, dedupeKey));
+    } catch {
+      // Best-effort outbox mark; Phase 10 retry dispatcher tolerates duplicates via dedupeKey + seq dedup.
+    }
+  }
 }
