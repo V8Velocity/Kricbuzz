@@ -127,6 +127,68 @@ describe('Phase 08 · Grounded AI commentary worker and Ask the match', () => {
       );
       expect(injRes.source).toBe('refusal');
       expect(injRes.answer).not.toContain('999');
+
+      // 7. A3: First-innings chase question explains no target yet
+      const inn1Chase = await ask(
+        baseUrl,
+        'India ko jeetne ke liye kitne runs chahiye aur kitni balls bachi hain?',
+      );
+      expect(inn1Chase.source).toBe('deterministic');
+      expect(inn1Chase.answer.toLowerCase()).toContain('1st innings');
+
+      // 8. A3: Exact chase state (Target 187, India 22/4 after 4.0 overs => 165 runs off 96 balls)
+      await testDb.handle.pool.query(
+        `UPDATE innings
+         SET runs = 22, wickets = 4, legal_balls = 24, target_runs = 187, batting_team_code = 'IND', bowling_team_code = 'AUS'
+         WHERE match_id = $1 AND edition = 1 AND innings_number = 1`,
+        [DEMO_MATCH_ID],
+      );
+      await testDb.handle.pool.query(
+        `UPDATE matches
+         SET snapshot = jsonb_set(
+           jsonb_set(
+             jsonb_set(snapshot, '{target}', '187'::jsonb),
+             '{ballsRemaining}', '96'::jsonb
+           ),
+           '{score,runs}', '22'::jsonb
+         )
+         WHERE id = $1`,
+        [DEMO_MATCH_ID],
+      );
+
+      const hinglishChase = await ask(
+        baseUrl,
+        'India ko jeetne ke liye kitne runs chahiye aur kitni balls bachi hain?',
+      );
+      expect(hinglishChase.source).toBe('deterministic');
+      expect(hinglishChase.answer).toBe('India ko 96 balls mein 165 runs chahiye.');
+      const frozenAnswer = hinglishChase.answer;
+
+      const shortHinglish = await ask(baseUrl, 'Kitne chahiye?');
+      expect(shortHinglish.answer).toBe('India ko 96 balls mein 165 runs chahiye.');
+
+      const engChase = await ask(baseUrl, 'How many off how many?');
+      expect(engChase.answer).toContain('165 runs from 96 balls');
+
+      const winnerQ = await ask(baseUrl, 'India jeetegi kya?');
+      expect(winnerQ.source).toBe('refusal');
+
+      // Advance one more ball and verify earlier answer stays frozen
+      await advanceMatchDelivery(testDb.handle.db, {
+        matchId: DEMO_MATCH_ID,
+        intervalMs: 2400,
+        respectDueTime: false,
+        overrideOutcome: { runsBat: 0, runsExtra: 0, extraType: 'none', isWicket: false },
+      });
+      expect(frozenAnswer).toBe('India ko 96 balls mein 165 runs chahiye.');
+
+      // Completed match state
+      await testDb.handle.pool.query(
+        `UPDATE matches SET status = 'completed', snapshot = jsonb_set(snapshot, '{resultText}', '"Australia won by 15 runs"'::jsonb) WHERE id = $1`,
+        [DEMO_MATCH_ID],
+      );
+      const completedChase = await ask(baseUrl, 'How many off how many?');
+      expect(completedChase.answer).toContain('Australia won by 15 runs');
     } finally {
       await hub.close();
     }

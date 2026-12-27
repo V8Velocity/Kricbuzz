@@ -160,14 +160,90 @@ describe('AnalysisPanel chart & phase calculations', () => {
       over: 8,
       runs: 5,
       wickets: 0,
+      legalBalls: 2,
       isLivePartial: true,
     });
 
     const phases = computePhaseBreakdown(points);
     expect(phases).toEqual([
-      { label: 'Powerplay (1–6)', oversCount: 6, runs: 54, wickets: 2 },
-      { label: 'Middle (7–15)', oversCount: 2, runs: 10, wickets: 0 },
-      { label: 'Death (16–20)', oversCount: 0, runs: 0, wickets: 0 },
+      {
+        label: 'Powerplay (1–6)',
+        oversCount: 6,
+        legalBalls: 36,
+        oversDisplay: '6.0',
+        runs: 54,
+        wickets: 2,
+        runRate: 9,
+      },
+      {
+        label: 'Middle (7–15)',
+        oversCount: 2,
+        legalBalls: 8,
+        oversDisplay: '1.2',
+        runs: 10,
+        wickets: 0,
+        runRate: 7.5,
+      },
+      {
+        label: 'Death (16–20)',
+        oversCount: 0,
+        legalBalls: 0,
+        oversDisplay: '0.0',
+        runs: 0,
+        wickets: 0,
+        runRate: null,
+      },
     ]);
+  });
+
+  it('A2 regression: computes phase overs and run rate from legal balls only (6.0+wide, 7.5, 8.2, 9.0)', () => {
+    const cases = [
+      {
+        name: '6.0 then a wide',
+        middlePoints: [{ over: 7, runs: 1, wickets: 0, legalBalls: 0, isLivePartial: true }],
+        expectedOvers: '0.0',
+        expectedRate: null,
+      },
+      {
+        name: '7.5 overs (14 runs in 11 legal balls)',
+        middlePoints: [
+          { over: 7, runs: 8, wickets: 0, legalBalls: 6, isLivePartial: false },
+          { over: 8, runs: 6, wickets: 0, legalBalls: 5, isLivePartial: true },
+        ],
+        expectedOvers: '1.5',
+        expectedRate: 7.64,
+      },
+      {
+        name: '8.2 overs (18 runs in 14 legal balls)',
+        middlePoints: [
+          { over: 7, runs: 7, wickets: 0, legalBalls: 6, isLivePartial: false },
+          { over: 8, runs: 7, wickets: 0, legalBalls: 6, isLivePartial: false },
+          { over: 9, runs: 4, wickets: 0, legalBalls: 2, isLivePartial: true },
+        ],
+        expectedOvers: '2.2',
+        expectedRate: 7.71,
+      },
+      {
+        name: '9.0 overs (18 runs in 18 legal balls)',
+        middlePoints: [
+          { over: 7, runs: 6, wickets: 0, legalBalls: 6, isLivePartial: false },
+          { over: 8, runs: 6, wickets: 0, legalBalls: 6, isLivePartial: false },
+          { over: 9, runs: 6, wickets: 0, legalBalls: 6, isLivePartial: false },
+        ],
+        expectedOvers: '3.0',
+        expectedRate: 6.0,
+      },
+    ];
+
+    for (const tc of cases) {
+      const phases = computePhaseBreakdown(tc.middlePoints as never);
+      const middle = phases[1] as unknown as {
+        legalBalls?: number;
+        oversDisplay?: string;
+        runRate?: number | null;
+      };
+      expect(middle.oversDisplay, tc.name).toBe(tc.expectedOvers);
+      expect(middle.runRate, tc.name).toBe(tc.expectedRate);
+    }
   });
 });

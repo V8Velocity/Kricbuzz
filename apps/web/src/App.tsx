@@ -125,6 +125,7 @@ export function App() {
   // Signature feature: "What did I miss?" recap, historical over scrubber, & persisted highlights
   const [missedRecap, setMissedRecap] = useState<MissedRecap | null>(null);
   const [historicalOver, setHistoricalOver] = useState<number | null>(null);
+  const [highlightedSeq, setHighlightedSeq] = useState<number | null>(null);
   const [summaries, setSummaries] = useState<WsSummaryEvent[]>([]);
   const awayFromSeqRef = useRef<number | null>(null);
 
@@ -1080,6 +1081,7 @@ export function App() {
                 <ScoreboardHero
                   match={demoMatch}
                   heroRef={heroRef}
+                  latestBallText={ballFeed[0]?.commentaryText ?? null}
                   onQuickPredictMobile={() => setMobileSection('predict')}
                 />
               </div>
@@ -1089,16 +1091,27 @@ export function App() {
                 <WhatDidIMissCard
                   recap={missedRecap}
                   onDismiss={() => setMissedRecap(null)}
-                  onSelectSeq={() => {
+                  onSelectSeq={(seq) => {
                     setDesktopSection('match');
                     setMobileSection('match');
                     setActiveTab('feed');
+                    setHistoricalOver(null);
+                    setHighlightedSeq(seq);
                   }}
                 />
               )}
 
-              {/* Grounded 3-item Innings Highlights (English / Hinglish) */}
-              {summaries.length > 0 && <InningsHighlightsCard summaries={summaries} />}
+              {/* Grounded 3-item Innings Highlights (collapsed disclosure by default) */}
+              {summaries.length > 0 && (
+                <InningsHighlightsCard
+                  summaries={summaries}
+                  firstInningsSummary={demoMatch.snapshot.firstInningsSummary}
+                  teamNames={{
+                    [demoMatch.teams.home.code]: demoMatch.teams.home.name,
+                    [demoMatch.teams.away.code]: demoMatch.teams.away.name,
+                  }}
+                />
+              )}
 
               {/* Desktop Leaderboard focus OR Match sub-tabs */}
               {desktopSection === 'leaderboard' ? (
@@ -1153,16 +1166,16 @@ export function App() {
                   >
                     {activeTab === 'feed' && (
                       <div className="space-y-3">
-                        {/* Scrubbable over timeline + manual "Last 12 balls" recap button for judges */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-canvas/80 px-3 py-2 text-xs">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        {/* Scrubbable over timeline + manual "Last 12 balls" recap button (44px touch targets) */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-canvas/80 p-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                               Timeline:
                             </span>
                             <button
                               type="button"
                               onClick={() => setHistoricalOver(null)}
-                              className={`rounded-lg px-2 py-0.5 text-[11px] font-bold ${
+                              className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-bold ${
                                 historicalOver === null
                                   ? 'bg-limeAccent text-canvas'
                                   : 'border border-slate-700 bg-panel text-slate-300'
@@ -1178,13 +1191,13 @@ export function App() {
                                   key={ov}
                                   type="button"
                                   onClick={() => setHistoricalOver(ov)}
-                                  className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                                  className={`min-h-[44px] rounded-xl px-3 py-2 text-xs font-semibold tabular-nums ${
                                     historicalOver === ov
                                       ? 'border border-limeAccent bg-limeAccent/15 text-limeAccent'
                                       : 'border border-slate-700 bg-panel text-slate-300 hover:text-white'
                                   }`}
                                 >
-                                  Ov {ov}
+                                  Over {ov}
                                 </button>
                               ))}
                           </div>
@@ -1203,7 +1216,7 @@ export function App() {
                                 .catch(() => undefined);
                             }}
                             disabled={demoMatch.lastSeq === 0}
-                            className="rounded-lg border border-limeAccent/45 bg-limeAccent/10 px-2.5 py-1 text-[11px] font-bold text-limeAccent hover:bg-limeAccent/20 disabled:opacity-40"
+                            className="min-h-[44px] rounded-xl border border-limeAccent/45 bg-limeAccent/10 px-3 py-2 text-xs font-bold text-limeAccent hover:bg-limeAccent/20 disabled:opacity-40"
                           >
                             Last 12 balls recap
                           </button>
@@ -1212,14 +1225,13 @@ export function App() {
                         {historicalOver !== null && (
                           <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-400/45 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                             <span>
-                              Historical view: showing Over {historicalOver} (live socket stays
-                              connected at seq #
-                              {streamStore?.lastContiguousSeq ?? demoMatch.lastSeq})
+                              Historical view: showing Over {historicalOver} (live play continues at{' '}
+                              {demoMatch.snapshot.score.oversDisplay} ov)
                             </span>
                             <button
                               type="button"
                               onClick={() => setHistoricalOver(null)}
-                              className="shrink-0 rounded-lg bg-limeAccent px-2.5 py-1 text-[11px] font-extrabold text-canvas"
+                              className="min-h-[44px] shrink-0 rounded-xl bg-limeAccent px-3 py-2 text-xs font-extrabold text-canvas"
                             >
                               Back to live
                             </button>
@@ -1233,6 +1245,9 @@ export function App() {
                               : ballFeed
                           }
                           lastContiguousSeq={streamStore?.lastContiguousSeq ?? demoMatch.lastSeq}
+                          oversDisplay={demoMatch.snapshot.score.oversDisplay}
+                          highlightedSeq={highlightedSeq}
+                          onClearHighlight={() => setHighlightedSeq(null)}
                         />
                       </div>
                     )}
@@ -1364,6 +1379,10 @@ export function App() {
               setActiveTab('scorecard');
             } else if (ev.kind === 'ball') {
               setActiveTab('feed');
+              setHistoricalOver(null);
+              if (ev.seq !== undefined) {
+                setHighlightedSeq(ev.seq);
+              }
             }
           }}
         />

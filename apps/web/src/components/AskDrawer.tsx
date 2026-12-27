@@ -15,9 +15,8 @@ export interface AskDrawerProps {
 const STARTER_PROMPTS = [
   'Who is the top scorer?',
   'Abhi score aur run rate kya hai?',
-  'Kitne boundaries aur wickets hue?',
-  'What happened in the last over?',
-  'What is the weather forecast?',
+  'India ko jeetne ke liye kitne runs chahiye?',
+  'How many runs came off the last over?',
 ];
 
 interface SpeechRecognitionAlternativeLike {
@@ -277,34 +276,9 @@ export function AskDrawer({
                     </span>
                   </div>
                   <p className="mt-2 leading-relaxed text-slate-100">{item.res.answer}</p>
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
-                    {item.res.asOfSeq !== undefined && (
-                      <span className="rounded bg-panel px-2 py-0.5 tabular-nums">
-                        As of seq #{item.res.asOfSeq}
-                      </span>
-                    )}
-                    {item.res.source && (
-                      <span className="rounded bg-panel px-2 py-0.5 uppercase tracking-wider">
-                        {item.res.source === 'ai_grounded'
-                          ? 'AI Grounded'
-                          : item.res.source === 'refusal'
-                            ? 'Out of Scope'
-                            : 'Verified Deterministic'}
-                      </span>
-                    )}
-                    {typeof window !== 'undefined' && 'speechSynthesis' in window && (
-                      <button
-                        type="button"
-                        onClick={() => readAnswerAloud(item.res.answer)}
-                        className="rounded border border-slate-700 bg-panel px-2 py-0.5 text-[10px] font-semibold text-slate-300 hover:text-white"
-                      >
-                        🔊 Read aloud
-                      </button>
-                    )}
-                  </div>
                   {item.res.evidence && item.res.evidence.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {item.res.evidence.map((ev, eIdx) => (
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      {item.res.evidence.slice(0, 2).map((ev, eIdx) => (
                         <button
                           key={`${ev.label}-${eIdx}`}
                           type="button"
@@ -312,13 +286,31 @@ export function AskDrawer({
                             onSelectEvidence?.(ev);
                             onClose();
                           }}
-                          className="rounded-lg border border-limeAccent/40 bg-limeAccent/10 px-2 py-1 text-[11px] font-semibold text-limeAccent hover:bg-limeAccent/20"
+                          className="min-h-[36px] rounded-lg border border-limeAccent/40 bg-limeAccent/10 px-2.5 py-1 text-xs font-semibold text-limeAccent hover:bg-limeAccent/20"
                         >
                           ↗ {ev.label}
                         </button>
                       ))}
+                      {typeof window !== 'undefined' && 'speechSynthesis' in window && (
+                        <button
+                          type="button"
+                          onClick={() => readAnswerAloud(item.res.answer)}
+                          className="min-h-[36px] rounded-lg border border-slate-700 bg-panel px-2.5 py-1 text-xs font-semibold text-slate-300 hover:text-white"
+                        >
+                          🔊 Read aloud
+                        </button>
+                      )}
                     </div>
                   )}
+                  <details className="mt-2 text-[10px] text-slate-500">
+                    <summary className="cursor-pointer select-none hover:text-slate-300">
+                      Technical details
+                    </summary>
+                    <p className="mt-1 tabular-nums text-slate-400">
+                      {item.res.asOfSeq !== undefined ? `Seq #${item.res.asOfSeq} · ` : ''}
+                      {item.res.source ?? 'deterministic'}
+                    </p>
+                  </details>
                 </article>
               ))}
             </div>

@@ -134,10 +134,10 @@ export function DeliveryChip({
   if (isWicket) {
     return (
       <span
-        className={`inline-flex shrink-0 items-center justify-center rounded-[4px] border-2 border-[#E5484D] bg-[#E5484D]/20 font-display font-extrabold tracking-wide text-red-100 tabular-nums ${sizeClass}`}
+        aria-label={`Wicket: ${outcomeCode}`}
+        className={`relative inline-flex shrink-0 items-center justify-center rounded-[4px] border-2 border-[#E5484D] bg-[#E5484D]/20 font-display font-extrabold tracking-wide text-red-100 tabular-nums ${sizeClass}`}
         title={`Wicket (${outcomeCode})`}
       >
-        <span className="sr-only">Wicket: </span>
         {outcomeCode}
       </span>
     );
@@ -146,10 +146,10 @@ export function DeliveryChip({
   if (isSix) {
     return (
       <span
-        className={`inline-flex shrink-0 items-center justify-center rounded-md bg-limeAccent font-display font-extrabold text-canvas shadow-sm ring-1 ring-limeAccent/60 tabular-nums ${sizeClass}`}
+        aria-label="Six runs"
+        className={`relative inline-flex shrink-0 items-center justify-center rounded-md bg-limeAccent font-display font-extrabold text-canvas shadow-sm ring-1 ring-limeAccent/60 tabular-nums ${sizeClass}`}
         title="Six runs"
       >
-        <span className="sr-only">Six: </span>
         {outcomeCode}
       </span>
     );
@@ -158,10 +158,10 @@ export function DeliveryChip({
   if (isFour) {
     return (
       <span
-        className={`inline-flex shrink-0 items-center justify-center rounded-full border-2 border-limeAccent bg-limeAccent/15 font-display font-extrabold text-limeAccent tabular-nums ${sizeClass}`}
+        aria-label="Four runs"
+        className={`relative inline-flex shrink-0 items-center justify-center rounded-full border-2 border-limeAccent bg-limeAccent/15 font-display font-extrabold text-limeAccent tabular-nums ${sizeClass}`}
         title="Four runs"
       >
-        <span className="sr-only">Four: </span>
         {outcomeCode}
       </span>
     );
@@ -170,10 +170,10 @@ export function DeliveryChip({
   if (isExtra) {
     return (
       <span
-        className={`inline-flex shrink-0 items-center justify-center rounded-full border border-dashed border-amber-400/70 bg-amber-500/10 font-semibold text-amber-200 tabular-nums ${sizeClass}`}
+        aria-label={`Extra: ${outcomeCode}`}
+        className={`relative inline-flex shrink-0 items-center justify-center rounded-full border border-dashed border-amber-400/70 bg-amber-500/10 font-semibold text-amber-200 tabular-nums ${sizeClass}`}
         title={`Extra (${outcomeCode})`}
       >
-        <span className="sr-only">Extra: </span>
         {outcomeCode}
       </span>
     );
@@ -181,13 +181,15 @@ export function DeliveryChip({
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center rounded-full border border-slate-700/90 bg-canvas/90 font-semibold tabular-nums ${
+      aria-label={
+        outcomeCode === '0' ? 'Dot ball' : `${outcomeCode} run${outcomeCode === '1' ? '' : 's'}`
+      }
+      className={`relative inline-flex shrink-0 items-center justify-center rounded-full border border-slate-700/90 bg-canvas/90 font-semibold tabular-nums ${
         outcomeCode === '0' ? 'text-slate-400' : 'text-slate-100'
       } ${sizeClass}`}
       title={outcomeCode === '0' ? 'Dot ball' : `${outcomeCode} run(s)`}
     >
-      {outcomeCode === '0' ? '•' : outcomeCode}
-      {outcomeCode === '0' && <span className="sr-only">Dot ball</span>}
+      <span aria-hidden="true">{outcomeCode === '0' ? '•' : outcomeCode}</span>
     </span>
   );
 }

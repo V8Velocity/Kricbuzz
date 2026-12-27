@@ -5,10 +5,16 @@ import { DeliveryChip, TeamFlag } from './BrandAndFlags';
 export interface ScoreboardHeroProps {
   match: MatchSummary;
   heroRef: React.RefObject<HTMLElement | null>;
+  latestBallText?: string | null;
   onQuickPredictMobile?: () => void;
 }
 
-export function ScoreboardHero({ match, heroRef, onQuickPredictMobile }: ScoreboardHeroProps) {
+export function ScoreboardHero({
+  match,
+  heroRef,
+  latestBallText = null,
+  onQuickPredictMobile,
+}: ScoreboardHeroProps) {
   const { snapshot } = match;
   const [pulseActive, setPulseActive] = useState(false);
   const prevSeqRef = useRef<number>(match.lastSeq);
@@ -101,6 +107,11 @@ export function ScoreboardHero({ match, heroRef, onQuickPredictMobile }: Scorebo
             </div>
 
             <p className="mt-3 text-sm font-medium text-slate-100">{snapshot.situationText}</p>
+            {latestBallText && (
+              <p className="mt-1.5 line-clamp-1 text-xs text-slate-300">
+                <span className="font-semibold text-limeAccent">Latest:</span> {latestBallText}
+              </p>
+            )}
           </div>
 
           <div className="flex items-end justify-between gap-4 sm:flex-col sm:items-end">
@@ -242,7 +253,7 @@ export function ScoreboardHero({ match, heroRef, onQuickPredictMobile }: Scorebo
               </span>
             </div>
             <p className="mt-1 text-[11px] text-slate-400">
-              Maidens: {snapshot.bowler.maidens} · Seq #{match.lastSeq}
+              Maidens: {snapshot.bowler.maidens} · Updated at {snapshot.score.oversDisplay} overs
             </p>
           </div>
         </div>

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import type {
-  InningsScorecardDetail,
-  MatchScorecardResponse,
-  MatchSummary,
-  ScorecardOverSummary,
+import {
+  formatCompletedOvers,
+  type InningsScorecardDetail,
+  type MatchScorecardResponse,
+  type MatchSummary,
+  type ScorecardOverSummary,
 } from '@krikbuzz/shared';
 
 export interface AnalysisPanelProps {
@@ -18,6 +19,7 @@ export interface OverChartPoint {
   over: number;
   runs: number;
   wickets: number;
+  legalBalls: number;
   isLivePartial: boolean;
 }
 
@@ -29,6 +31,7 @@ export function buildOverChartPoints(
     over: ov.over,
     runs: ov.runs,
     wickets: ov.wickets,
+    legalBalls: ov.legalBalls,
     isLivePartial: false,
   }));
 
@@ -42,10 +45,12 @@ export function buildOverChartPoints(
     if (!points.some((p) => p.over === liveOverNum)) {
       const liveRuns = match.snapshot.thisOver.reduce((sum, chip) => sum + chip.runsTotal, 0);
       const liveWickets = match.snapshot.thisOver.filter((chip) => chip.isWicket).length;
+      const liveLegalBalls = match.snapshot.thisOver.filter((chip) => chip.legalBall).length;
       points.push({
         over: liveOverNum,
         runs: liveRuns,
         wickets: liveWickets,
+        legalBalls: liveLegalBalls,
         isLivePartial: true,
       });
     }
@@ -54,13 +59,29 @@ export function buildOverChartPoints(
   return points.sort((a, b) => a.over - b.over);
 }
 
-export function computePhaseBreakdown(points: OverChartPoint[]) {
+export interface PhaseSummary {
+  label: string;
+  oversCount: number;
+  legalBalls: number;
+  oversDisplay: string;
+  runs: number;
+  wickets: number;
+  runRate: number | null;
+}
+
+export function computePhaseBreakdown(points: OverChartPoint[]): PhaseSummary[] {
   const summarize = (minOver: number, maxOver: number) => {
     const slice = points.filter((p) => p.over >= minOver && p.over <= maxOver);
+    const runs = slice.reduce((s, p) => s + p.runs, 0);
+    const wickets = slice.reduce((s, p) => s + p.wickets, 0);
+    const legalBalls = slice.reduce((s, p) => s + p.legalBalls, 0);
     return {
       oversCount: slice.length,
-      runs: slice.reduce((s, p) => s + p.runs, 0),
-      wickets: slice.reduce((s, p) => s + p.wickets, 0),
+      legalBalls,
+      oversDisplay: formatCompletedOvers(legalBalls),
+      runs,
+      wickets,
+      runRate: legalBalls > 0 ? Number(((6 * runs) / legalBalls).toFixed(2)) : null,
     };
   };
   return [
@@ -346,7 +367,8 @@ export function AnalysisPanel({ match, scorecard, loading, error, onRetry }: Ana
                   {phase.runs}/{phase.wickets}
                 </span>
                 <span className="text-xs text-slate-400">
-                  {phase.oversCount} ov · RR {(phase.runs / phase.oversCount).toFixed(1)}
+                  {phase.oversDisplay} ov · RR{' '}
+                  {phase.runRate !== null ? phase.runRate.toFixed(2) : '—'}
                 </span>
               </div>
             )}

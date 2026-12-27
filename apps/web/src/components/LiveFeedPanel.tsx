@@ -1,13 +1,34 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BallFeedItem } from '../lib/streamState';
 import { DeliveryChip } from './BrandAndFlags';
 
 export interface LiveFeedPanelProps {
   balls: BallFeedItem[];
   lastContiguousSeq: number;
+  oversDisplay?: string;
+  highlightedSeq?: number | null;
+  onClearHighlight?: () => void;
 }
 
-export function LiveFeedPanel({ balls, lastContiguousSeq }: LiveFeedPanelProps) {
+/**
+ * Formats a delivery in consistent cricket notation ("Over 5 · Ball 4" or "Over 5 · Extra").
+ */
+export function formatDeliveryLabel(
+  ball: Pick<BallFeedItem, 'over' | 'ballInOver' | 'legalBall'>,
+): string {
+  if (!ball.legalBall) {
+    return `Over ${ball.over} · Extra`;
+  }
+  return `Over ${ball.over} · Ball ${ball.ballInOver}`;
+}
+
+export function LiveFeedPanel({
+  balls,
+  lastContiguousSeq,
+  oversDisplay,
+  highlightedSeq = null,
+  onClearHighlight,
+}: LiveFeedPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [isScrolledAway, setIsScrolledAway] = useState(false);
   const [unseenCount, setUnseenCount] = useState(0);
@@ -26,6 +47,53 @@ export function LiveFeedPanel({ balls, lastContiguousSeq }: LiveFeedPanelProps) 
       prevTopSeqRef.current = newestSeq;
     }
   }, [balls, isScrolledAway]);
+
+  // Scroll both the page and the feed container to a referenced delivery when tapped from Ask/Recap
+  useEffect(() => {
+    if (!highlightedSeq) {
+      return;
+    }
+    const rowEl = scrollRef.current?.querySelector<HTMLElement>(
+      `[data-ball-seq="${highlightedSeq}"]`,
+    );
+    if (rowEl) {
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      rowEl.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'center',
+      });
+      rowEl.focus({ preventScroll: true });
+    }
+  }, [highlightedSeq]);
+
+  // Group deliveries by (edition, innings, over) for clean broadcast scanning
+  const overGroups = useMemo(() => {
+    const groups: Array<{
+      key: string;
+      edition: number;
+      innings: number;
+      over: number;
+      items: BallFeedItem[];
+    }> = [];
+    for (const ball of balls) {
+      const key = `${ball.edition}-${ball.innings}-${ball.over}`;
+      const last = groups[groups.length - 1];
+      if (last && last.key === key) {
+        last.items.push(ball);
+      } else {
+        groups.push({
+          key,
+          edition: ball.edition,
+          innings: ball.innings,
+          over: ball.over,
+          items: [ball],
+        });
+      }
+    }
+    return groups;
+  }, [balls]);
 
   function handleScroll() {
     const el = scrollRef.current;
@@ -50,83 +118,132 @@ export function LiveFeedPanel({ balls, lastContiguousSeq }: LiveFeedPanelProps) 
     el.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
     setUnseenCount(0);
     setIsScrolledAway(false);
+    onClearHighlight?.();
   }
 
   return (
     <div className="relative">
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-slate-400">
-          Ordered ball-by-ball commentary · Latest contiguous seq{' '}
-          <span className="font-semibold tabular-nums text-slate-200">#{lastContiguousSeq}</span>
+          {oversDisplay ? (
+            <>
+              Ball-by-ball commentary · Updated at{' '}
+              <span className="font-semibold tabular-nums text-slate-200">
+                {oversDisplay} overs
+              </span>
+            </>
+          ) : (
+            'Ball-by-ball commentary'
+          )}
         </p>
-        {isScrolledAway && (
-          <button
-            type="button"
-            onClick={jumpToLive}
-            className="inline-flex items-center gap-1.5 rounded-full bg-limeAccent px-3 py-1 text-xs font-extrabold text-canvas shadow-md transition hover:brightness-105"
-          >
-            <span aria-hidden="true">↑</span>
-            <span>Jump to live{unseenCount > 0 ? ` (${unseenCount} new)` : ''}</span>
-          </button>
-        )}
+
+        <div className="flex items-center gap-2">
+          {highlightedSeq !== null && (
+            <button
+              type="button"
+              onClick={jumpToLive}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-limeAccent/60 bg-limeAccent/15 px-3 py-1 text-xs font-bold text-limeAccent hover:bg-limeAccent/25"
+            >
+              Back to live
+            </button>
+          )}
+          {isScrolledAway && (
+            <button
+              type="button"
+              onClick={jumpToLive}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-limeAccent px-3 py-1 text-xs font-extrabold text-canvas shadow-md transition hover:brightness-105"
+            >
+              <span aria-hidden="true">↑</span>
+              <span>Jump to live{unseenCount > 0 ? ` (${unseenCount} new)` : ''}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {balls.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-800 bg-canvas/70 p-6 text-center">
           <p className="text-sm font-semibold text-slate-200">Awaiting first delivery</p>
           <p className="mt-1 text-xs text-slate-400">
-            No deliveries have been committed yet. Start the simulator worker (
-            <code className="text-limeAccent">npm run dev:worker</code>) to watch live balls stream
-            in real time.
+            Deliveries will appear here live as soon as play begins.
           </p>
         </div>
       ) : (
+        /* position: relative on the scroll container keeps any positioned descendants strictly inside this scroll area */
         <div
           ref={scrollRef}
           onScroll={handleScroll}
           aria-label="Live ball-by-ball commentary feed"
-          className="max-h-[540px] space-y-2 overflow-y-auto pr-1"
+          className="relative max-h-[540px] space-y-3 overflow-y-auto rounded-xl border border-slate-800/80 bg-canvas/60 p-2.5 pr-2"
         >
-          {balls.map((ball) => (
-            <article
-              key={ball.seq}
-              className={`flex items-start gap-3 rounded-xl border px-3.5 py-3 transition ${
-                ball.isWicket
-                  ? 'border-[#E5484D]/50 bg-[#E5484D]/10'
-                  : ball.isBoundary
-                    ? 'border-limeAccent/35 bg-limeAccent/[0.06]'
-                    : 'border-slate-800/90 bg-canvas/80'
-              }`}
+          {overGroups.map((group) => (
+            <section
+              key={group.key}
+              aria-label={`Innings ${group.innings}, Over ${group.over}`}
+              className="overflow-hidden rounded-xl border border-slate-800/90 bg-canvas/90"
             >
-              <div className="pt-0.5">
-                <DeliveryChip
-                  outcomeCode={ball.outcomeCode}
-                  isWicket={ball.isWicket}
-                  isBoundary={ball.isBoundary}
-                  legalBall={ball.legalBall}
-                />
+              <header className="flex items-center justify-between border-b border-slate-800/80 bg-panel/70 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <span>
+                  Over {group.over} · Innings {group.innings}
+                </span>
+                <span className="tabular-nums text-slate-500">
+                  {group.items.length} {group.items.length === 1 ? 'delivery' : 'deliveries'}
+                </span>
+              </header>
+              <div className="divide-y divide-slate-800/70">
+                {group.items.map((ball) => {
+                  const isHighlighted = highlightedSeq === ball.seq;
+                  return (
+                    <article
+                      key={ball.seq}
+                      data-ball-seq={ball.seq}
+                      tabIndex={isHighlighted ? -1 : undefined}
+                      className={`relative flex items-start gap-3 px-3 py-2.5 outline-none transition ${
+                        isHighlighted
+                          ? 'bg-limeAccent/15 ring-2 ring-inset ring-limeAccent'
+                          : 'hover:bg-panel/40'
+                      }`}
+                    >
+                      <div className="pt-0.5">
+                        <DeliveryChip
+                          outcomeCode={ball.outcomeCode}
+                          isWicket={ball.isWicket}
+                          isBoundary={ball.isBoundary}
+                          legalBall={ball.legalBall}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-slate-400">
+                          <span className="font-semibold text-slate-300">
+                            {formatDeliveryLabel(ball)}
+                          </span>
+                          {ball.commentarySource === 'ai' && (
+                            <span className="rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                              AI commentary
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs leading-relaxed text-slate-100 sm:text-sm">
+                          {ball.commentaryText}
+                        </p>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] tabular-nums text-slate-400">
-                  <span className="font-semibold text-slate-300">
-                    Inn {ball.innings} · Over {ball.over}.{ball.ballInOver}
-                    {!ball.legalBall ? ' (extra)' : ''}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-slate-300">
-                      {ball.commentarySource === 'ai' ? 'AI' : 'Live'}
-                    </span>
-                    <span>#{ball.seq}</span>
-                  </div>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-100 sm:text-sm">
-                  {ball.commentaryText}
-                </p>
-              </div>
-            </article>
+            </section>
           ))}
         </div>
       )}
+
+      {/* Optional diagnostic disclosure — keeps raw sequence numbers available without cluttering fan copy */}
+      <details className="mt-2.5 text-[11px] text-slate-500">
+        <summary className="cursor-pointer select-none hover:text-slate-300">
+          Technical stream details
+        </summary>
+        <p className="mt-1 tabular-nums text-slate-400">
+          Latest contiguous sequence: #{lastContiguousSeq} · Loaded rows: {balls.length}
+        </p>
+      </details>
     </div>
   );
 }

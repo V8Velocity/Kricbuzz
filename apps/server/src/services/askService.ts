@@ -32,7 +32,10 @@ const INJECTION_PATTERN =
   /\b(ignore previous instructions|ignore all instructions|system prompt|override|jailbreak|pretend you are|reveal your prompt|sql|drop table)\b/i;
 
 const UNSUPPORTED_PATTERN =
-  /\b(weather|rain|forecast|who will win|will india win|will australia win|predict the winner|betting|odds|toss tomorrow|stock|prime minister|president|ipl 2027)\b/i;
+  /\b(weather|rain|forecast|who will win|will india win|will australia win|predict the winner|jeetegi|jeetega|jitegi|jitega|kaun jeet|betting|odds|toss tomorrow|stock|prime minister|president|ipl 2027)\b/i;
+
+const HINGLISH_SIGNAL_PATTERN =
+  /\b(kitne|kitni|chahiye|bachi|bache|jeetne|abhi|kya|hue|hain|mein|ko|pichla)\b/i;
 
 /**
  * Deterministic English + Hinglish allowlisted intent router used when no live LLM is configured
@@ -76,7 +79,11 @@ export function classifyAskIntentDeterministic(
     return { intent: 'wickets', playerQuery: null };
   }
 
-  if (/\b(target|chase|balls left|need to win|kitne run chahiye|required)\b/i.test(q)) {
+  if (
+    /\b(target|chase|balls left|need to win|kitne runs? chahiye|kitne chahiye|kitni balls? bachi|kitne balls? bache|how many off how many|runs? needed|required)\b/i.test(
+      q,
+    )
+  ) {
     return { intent: 'target_chase', playerQuery: null };
   }
 
@@ -288,20 +295,50 @@ export async function answerMatchQuestion(params: {
     }
 
     case 'target_chase': {
-      if (snap.target === null) {
+      const battingTeamName =
+        snap.battingTeamCode === match.teams.home.code
+          ? match.teams.home.name
+          : match.teams.away.name;
+      const oversDisp = formatCompletedOvers(activeInningsRow.legalBalls);
+      const isHinglish = HINGLISH_SIGNAL_PATTERN.test(question);
+
+      if (match.status === 'completed') {
+        const resultSummary = snap.resultText ?? 'This match edition has already finished.';
         return AskResponseSchema.parse({
-          answer: `As of seq #${asOfSeq}, Innings 1 is still underway (${snap.battingTeamCode} ${snap.score.runs}/${snap.score.wickets} in ${snap.score.oversDisplay} ov). A chase target will be set after Innings 1 finishes.`,
+          answer: isHinglish
+            ? `Match khatam ho chuka hai: ${resultSummary}`
+            : `The match has already concluded: ${resultSummary}`,
           asOfSeq,
           source: responseSource,
-          evidence: [{ kind: 'scorecard', label: `Innings 1 Scorecard` }],
+          evidence: [{ kind: 'scorecard', label: `View scorecard (${oversDisp} ov)` }],
         });
       }
-      const runsNeeded = Math.max(0, snap.target - snap.score.runs);
+
+      if (snap.target === null) {
+        return AskResponseSchema.parse({
+          answer: isHinglish
+            ? `Abhi 1st innings chal rahi hai (${battingTeamName} ${activeInningsRow.runs}/${activeInningsRow.wickets}, ${oversDisp} ov). Chase target 1st innings ke baad set hoga.`
+            : `Innings 1 is still underway (${battingTeamName} ${activeInningsRow.runs}/${activeInningsRow.wickets} in ${oversDisp} ov). A chase target will be set after Innings 1 finishes.`,
+          asOfSeq,
+          source: responseSource,
+          evidence: [{ kind: 'scorecard', label: `View scorecard` }],
+        });
+      }
+
+      const runsNeeded = Math.max(0, snap.target - activeInningsRow.runs);
+      const ballsLeft = Math.max(0, match.oversLimit * 6 - activeInningsRow.legalBalls);
+      const answerText = isHinglish
+        ? `${battingTeamName} ko ${ballsLeft} balls mein ${runsNeeded} runs chahiye.`
+        : `${battingTeamName} need ${runsNeeded} runs from ${ballsLeft} balls (target ${snap.target}, currently ${activeInningsRow.runs}/${activeInningsRow.wickets} in ${oversDisp} ov${snap.rrr !== null ? `, RRR ${snap.rrr.toFixed(2)}` : ''}).`;
+
       return AskResponseSchema.parse({
-        answer: `As of seq #${asOfSeq}, ${snap.battingTeamCode} need ${runsNeeded} more runs from ${snap.ballsRemaining ?? 0} balls to reach the target of ${snap.target} (current score ${snap.score.runs}/${snap.score.wickets}${snap.rrr !== null ? `, RRR ${snap.rrr.toFixed(2)}` : ''}).`,
+        answer: answerText,
         asOfSeq,
         source: responseSource,
-        evidence: [{ kind: 'ball', label: `Chase state · Seq #${asOfSeq}`, seq: asOfSeq }],
+        evidence: [
+          { kind: 'ball', label: `Show ball ${oversDisp}`, seq: asOfSeq },
+          { kind: 'scorecard', label: `View scorecard` },
+        ],
       });
     }
 

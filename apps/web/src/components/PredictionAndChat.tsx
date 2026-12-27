@@ -148,17 +148,37 @@ export function PredictionPanel({
         </div>
       )}
 
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        {next.buckets.map((bucket) => {
+      <div
+        role="radiogroup"
+        aria-label={
+          next.open && next.over !== null
+            ? `Predicted runs in over ${next.over}`
+            : 'Prediction runs buckets'
+        }
+        className="mt-4 grid grid-cols-3 gap-2"
+      >
+        {next.buckets.map((bucket, idx) => {
           const active = selectedBucket === bucket;
           return (
             <button
               key={bucket}
               type="button"
-              aria-pressed={active}
+              role="radio"
+              aria-checked={active}
               disabled={!next.open || submitting || isOffline}
               onClick={() => onSelectBucket(bucket)}
-              className={`min-h-[48px] rounded-xl border px-2 py-2.5 text-center font-display text-lg font-extrabold tracking-wide tabular-nums transition disabled:opacity-40 ${
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  onSelectBucket(next.buckets[(idx + 1) % next.buckets.length]!);
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  onSelectBucket(
+                    next.buckets[(idx - 1 + next.buckets.length) % next.buckets.length]!,
+                  );
+                }
+              }}
+              className={`min-h-[48px] rounded-xl border px-2 py-2.5 text-center font-display text-lg font-extrabold tracking-wide tabular-nums transition focus:outline-none focus-visible:ring-2 focus-visible:ring-limeAccent disabled:opacity-40 ${
                 active
                   ? 'border-limeAccent bg-limeAccent/15 text-limeAccent shadow-sm'
                   : 'border-slate-700 bg-canvas text-slate-100 hover:border-slate-500'
@@ -366,8 +386,8 @@ export function ChatPanel({
           {messages.length === 0 ? (
             <div className="flex h-36 flex-col items-center justify-center text-center">
               <p className="text-xs font-semibold text-slate-300">No fan messages yet</p>
-              <p className="mt-1 max-w-[220px] text-[11px] text-slate-500">
-                Start the conversation once signed in. Zero fabricated fan messages are shown.
+              <p className="mt-1 max-w-[220px] text-[11px] text-slate-400">
+                Be the first to talk about this over.
               </p>
             </div>
           ) : (
@@ -405,14 +425,14 @@ export function ChatPanel({
       </div>
 
       {/* Quick cricket reactions — prefill composer to flow through the exact same moderated path */}
-      <div className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Quick cricket reactions">
+      <div className="mt-3 flex flex-wrap gap-2" aria-label="Quick cricket reactions">
         {QUICK_REACTIONS.map((reaction) => (
           <button
             key={reaction}
             type="button"
             disabled={isOffline || submitting}
             onClick={() => onChatTextChange(reaction)}
-            className="rounded-lg border border-slate-800 bg-canvas px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-limeAccent/60 hover:text-limeAccent disabled:opacity-40"
+            className="min-h-[44px] rounded-xl border border-slate-800 bg-canvas px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-limeAccent/60 hover:text-limeAccent disabled:opacity-40"
           >
             {reaction}
           </button>

@@ -39,8 +39,8 @@ async function main(): Promise<void> {
   await testDb.truncateAll();
   await seedDatabase(testDb.handle.db);
 
-  // Seed 21 realistic deliveries (3+ overs with 4s, 6s, wide, wicket) so every tab has rich real data
-  const scripted = [
+  // Seed 65 deliveries (10+ overs ending on a dot/wide/wicket) to verify A1 (zero blank page tail) & rich tabs
+  const basePattern = [
     { runsBat: 4, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 1, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 6, runsExtra: 0, extraType: 'none' as const, isWicket: false },
@@ -48,37 +48,36 @@ async function main(): Promise<void> {
     { runsBat: 0, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 2, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 1, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    // Over 2 (includes wicket!)
-    {
-      runsBat: 0,
-      runsExtra: 0,
-      extraType: 'none' as const,
-      isWicket: true,
-      wicketType: 'caught' as const,
-    },
+    { runsBat: 0, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 4, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 0, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 1, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    { runsBat: 0, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    { runsBat: 2, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    // Over 3
-    { runsBat: 6, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    { runsBat: 4, runsExtra: 0, extraType: 'none' as const, isWicket: false },
     { runsBat: 0, runsExtra: 1, extraType: 'no_ball' as const, isWicket: false },
-    { runsBat: 2, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    {
-      runsBat: 0,
-      runsExtra: 0,
-      extraType: 'none' as const,
-      isWicket: true,
-      wicketType: 'bowled' as const,
-    },
-    { runsBat: 1, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    { runsBat: 1, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    // Over 4 partial (2 balls)
-    { runsBat: 4, runsExtra: 0, extraType: 'none' as const, isWicket: false },
-    { runsBat: 1, runsExtra: 0, extraType: 'none' as const, isWicket: false },
   ];
+  const scripted = Array.from({ length: 62 }, (_, idx) => {
+    if (idx === 7) {
+      return {
+        runsBat: 0,
+        runsExtra: 0,
+        extraType: 'none' as const,
+        isWicket: true,
+        wicketType: 'caught' as const,
+      };
+    }
+    if (idx === 17) {
+      return {
+        runsBat: 0,
+        runsExtra: 0,
+        extraType: 'none' as const,
+        isWicket: true,
+        wicketType: 'bowled' as const,
+      };
+    }
+    if (idx === 61) {
+      return { runsBat: 0, runsExtra: 0, extraType: 'none' as const, isWicket: false };
+    }
+    return basePattern[idx % basePattern.length]!;
+  });
 
   const baseMs = Date.now() - scripted.length * 2400;
   for (let i = 0; i < scripted.length; i++) {
@@ -109,10 +108,10 @@ async function main(): Promise<void> {
 
   try {
     const viewports = [
-      { name: '1440', width: 1440, height: 900 },
+      { name: '1363', width: 1363, height: 936 },
       { name: '768', width: 768, height: 1024 },
       { name: '390', width: 390, height: 844 },
-      { name: '320', width: 320, height: 680 },
+      { name: '360', width: 360, height: 800 },
     ];
 
     for (const vp of viewports) {
@@ -147,12 +146,21 @@ async function main(): Promise<void> {
         const headerOverlapPx =
           brandRect && statusRect ? Math.max(0, Math.round(brandRect.right - statusRect.left)) : 0;
         const statusText = headerStatus?.textContent?.trim() ?? '';
+        const mainEl = document.querySelector('main');
+        const mainBottom = mainEl
+          ? Math.round(mainEl.getBoundingClientRect().bottom + window.scrollY)
+          : 0;
+        const documentHeight = doc.scrollHeight;
+        const blankTailPx = Math.max(0, documentHeight - Math.max(window.innerHeight, mainBottom));
         return {
           innerWidth: window.innerWidth,
           scrollWidth: doc.scrollWidth,
           overflowPx,
           headerOverlapPx,
           statusText,
+          mainBottom,
+          documentHeight,
+          blankTailPx,
           loadedFonts: Array.from(new Set(loadedFonts)),
           heroImageLoaded: Boolean(heroImg && heroImg.complete && heroImg.naturalWidth > 0),
         };
@@ -160,14 +168,19 @@ async function main(): Promise<void> {
 
       await page.screenshot({ path: path.join(outputDir, `screen-${vp.name}-live.png`) });
 
-      if (vp.name === '1440') {
+      if (vp.name === '1363') {
         await page.getByRole('tab', { name: 'Scorecard' }).click();
         await page.getByText('India Batting').waitFor({ timeout: 5000 });
-        await page.screenshot({ path: path.join(outputDir, 'screen-1440-scorecard.png') });
+        await page.screenshot({ path: path.join(outputDir, 'screen-1363-scorecard.png') });
 
         await page.getByRole('tab', { name: 'Analysis' }).click();
         await page.getByText('Runs per Over & Wickets').waitFor({ timeout: 5000 });
-        await page.screenshot({ path: path.join(outputDir, 'screen-1440-analysis.png') });
+        await page.screenshot({ path: path.join(outputDir, 'screen-1363-analysis.png') });
+
+        // Return to Live feed, open manual Last 12 balls recap, and confirm zero blank page tail
+        await page.getByRole('tab', { name: 'Live feed' }).click();
+        await page.getByRole('button', { name: 'Last 12 balls recap' }).click();
+        await page.getByText(/Last 12 deliveries/i).waitFor({ timeout: 3000 });
 
         // Test Ask drawer open + Escape close
         await page.getByRole('button', { name: 'Ask the match' }).click();
@@ -190,12 +203,13 @@ async function main(): Promise<void> {
       if (
         layoutAudit.overflowPx > 0 ||
         layoutAudit.headerOverlapPx > 0 ||
+        layoutAudit.blankTailPx > 120 ||
         layoutAudit.statusText !== 'Live' ||
         pageErrors.length > 0 ||
         !layoutAudit.heroImageLoaded
       ) {
         throw new Error(
-          `Layout/runtime failure at ${vp.name}px: overflowPx=${layoutAudit.overflowPx}, headerOverlapPx=${layoutAudit.headerOverlapPx}, statusText=${JSON.stringify(layoutAudit.statusText)}, heroImageLoaded=${layoutAudit.heroImageLoaded}, errors=${JSON.stringify(pageErrors)}`,
+          `Layout/runtime failure at ${vp.name}px: overflowPx=${layoutAudit.overflowPx}, headerOverlapPx=${layoutAudit.headerOverlapPx}, blankTailPx=${layoutAudit.blankTailPx}, documentHeight=${layoutAudit.documentHeight}, mainBottom=${layoutAudit.mainBottom}, statusText=${JSON.stringify(layoutAudit.statusText)}, heroImageLoaded=${layoutAudit.heroImageLoaded}, errors=${JSON.stringify(pageErrors)}`,
         );
       }
 
