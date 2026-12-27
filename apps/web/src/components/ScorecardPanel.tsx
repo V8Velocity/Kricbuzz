@@ -1,0 +1,311 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  formatCompletedOvers,
+  type InningsScorecardDetail,
+  type MatchScorecardResponse,
+  type Team,
+} from '@krikbuzz/shared';
+import { TeamFlag } from './BrandAndFlags';
+
+export interface ScorecardPanelProps {
+  scorecard: MatchScorecardResponse | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  teams: { home: Team; away: Team };
+}
+
+function formatStrikeRate(runs: number, balls: number): string {
+  if (balls <= 0) {
+    return '0.0';
+  }
+  return ((runs * 100) / balls).toFixed(1);
+}
+
+function formatEconomy(runsConceded: number, legalBalls: number): string {
+  if (legalBalls <= 0) {
+    return '0.00';
+  }
+  return ((runsConceded * 6) / legalBalls).toFixed(2);
+}
+
+export function ScorecardPanel({ scorecard, loading, error, onRetry, teams }: ScorecardPanelProps) {
+  const inningsList = useMemo(() => scorecard?.innings ?? [], [scorecard?.innings]);
+  const [selectedInnings, setSelectedInnings] = useState<number>(
+    inningsList[inningsList.length - 1]?.inningsNumber ?? 1,
+  );
+
+  useEffect(() => {
+    if (inningsList.length > 0 && !inningsList.some((i) => i.inningsNumber === selectedInnings)) {
+      setSelectedInnings(inningsList[inningsList.length - 1]!.inningsNumber);
+    }
+  }, [inningsList, selectedInnings]);
+
+  if (loading && !scorecard) {
+    return (
+      <div className="space-y-3" aria-busy="true">
+        <div className="h-9 w-48 animate-pulse rounded-lg bg-slate-800/80" />
+        <div className="h-48 animate-pulse rounded-xl bg-slate-800/60" />
+        <div className="h-36 animate-pulse rounded-xl bg-slate-800/60" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div
+        role="alert"
+        className="rounded-xl border border-[#E5484D]/50 bg-red-950/30 p-5 text-sm text-red-200"
+      >
+        <p className="font-semibold">Unable to load full scorecard</p>
+        <p className="mt-1 text-xs text-red-300/90">{error}</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-3 rounded-lg bg-limeAccent px-3 py-1.5 text-xs font-bold text-canvas"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (!scorecard || inningsList.length === 0) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-800 bg-canvas/70 p-6 text-center text-xs text-slate-400">
+        No innings data recorded for this edition yet.
+      </div>
+    );
+  }
+
+  const active: InningsScorecardDetail =
+    inningsList.find((inn) => inn.inningsNumber === selectedInnings) ?? inningsList[0]!;
+
+  const teamForCode = (code: string) => (teams.home.code === code ? teams.home : teams.away);
+  const battingTeam = teamForCode(active.battingTeamCode);
+
+  const activeBatters = active.batting.filter(
+    (row) =>
+      row.balls > 0 ||
+      row.isOut ||
+      row.playerId === active.strikerId ||
+      row.playerId === active.nonStrikerId,
+  );
+  const didNotBat = active.batting.filter(
+    (row) => !activeBatters.some((ab) => ab.playerId === row.playerId),
+  );
+  const activeBowlers = active.bowling.filter(
+    (row) =>
+      row.legalBalls > 0 || row.wides > 0 || row.noBalls > 0 || row.playerId === active.bowlerId,
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Innings selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="tablist" aria-label="Innings scorecard switcher" className="flex gap-2">
+          {inningsList.map((inn) => {
+            const isSelected = inn.inningsNumber === active.inningsNumber;
+            return (
+              <button
+                key={inn.inningsNumber}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setSelectedInnings(inn.inningsNumber)}
+                className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition ${
+                  isSelected
+                    ? 'border-limeAccent bg-limeAccent/15 text-limeAccent'
+                    : 'border-slate-700 bg-canvas text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <TeamFlag code={inn.battingTeamCode} size="sm" />
+                <span>
+                  {inn.battingTeamCode} {inn.runs}/{inn.wickets} ({inn.oversDisplay})
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-[11px] tabular-nums text-slate-400">
+          Edition #{scorecard.edition} · As of seq #{scorecard.lastSeq}
+        </span>
+      </div>
+
+      {/* Batting table */}
+      <section aria-label={`${battingTeam.name} batting scorecard`}>
+        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+          {battingTeam.name} Batting
+        </h3>
+        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-canvas">
+          <table className="w-full min-w-[460px] border-collapse text-left text-xs tabular-nums">
+            <thead>
+              <tr className="border-b border-slate-800 bg-panel/70 text-[11px] uppercase tracking-wider text-slate-400">
+                <th scope="col" className="px-3 py-2.5 font-semibold">
+                  Batter
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  R
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  B
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  4s
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  6s
+                </th>
+                <th scope="col" className="px-3 py-2.5 text-right font-semibold">
+                  SR
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {activeBatters.map((row) => {
+                const isOnStrike = active.status === 'live' && row.playerId === active.strikerId;
+                const isNotOutCrease =
+                  !row.isOut &&
+                  (row.playerId === active.strikerId || row.playerId === active.nonStrikerId);
+                return (
+                  <tr key={row.playerId} className={isOnStrike ? 'bg-limeAccent/[0.05]' : ''}>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-white">
+                        {row.name}
+                        {isOnStrike ? ' *' : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {row.isOut
+                          ? (row.dismissalText ?? 'out')
+                          : isNotOutCrease
+                            ? 'not out'
+                            : 'did not bat'}
+                      </div>
+                    </td>
+                    <td className="px-2 py-2.5 text-right font-bold text-white">{row.runs}</td>
+                    <td className="px-2 py-2.5 text-right text-slate-300">{row.balls}</td>
+                    <td className="px-2 py-2.5 text-right text-slate-300">{row.fours}</td>
+                    <td className="px-2 py-2.5 text-right text-slate-300">{row.sixes}</td>
+                    <td className="px-3 py-2.5 text-right text-slate-300">
+                      {formatStrikeRate(row.runs, row.balls)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot className="border-t border-slate-700 bg-panel/60 text-xs">
+              <tr>
+                <td className="px-3 py-2 text-slate-300">
+                  Extras{' '}
+                  <span className="text-[11px] text-slate-400">
+                    (w {active.extras.wide}, nb {active.extras.noBall}, b {active.extras.bye}, lb{' '}
+                    {active.extras.legBye})
+                  </span>
+                </td>
+                <td colSpan={5} className="px-3 py-2 text-right font-bold text-slate-200">
+                  {active.extras.total}
+                </td>
+              </tr>
+              <tr className="border-t border-slate-800">
+                <td className="px-3 py-2.5 font-bold text-white">Total</td>
+                <td colSpan={5} className="px-3 py-2.5 text-right font-bold text-white">
+                  {active.runs}/{active.wickets}{' '}
+                  <span className="font-normal text-slate-400">({active.oversDisplay} ov)</span>
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        {didNotBat.length > 0 && (
+          <p className="mt-2 text-xs text-slate-400">
+            <span className="font-semibold text-slate-300">Yet to bat: </span>
+            {didNotBat.map((p) => p.name).join(', ')}
+          </p>
+        )}
+
+        {active.fallOfWickets.length > 0 && (
+          <div className="mt-3 rounded-xl border border-slate-800 bg-canvas/80 p-3">
+            <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Fall of Wickets
+            </h4>
+            <div className="mt-2 flex flex-wrap gap-1.5 text-xs tabular-nums">
+              {active.fallOfWickets.map((fow) => (
+                <span
+                  key={fow.seq}
+                  className="rounded-lg border border-[#E5484D]/35 bg-[#E5484D]/10 px-2 py-1 text-red-100"
+                >
+                  <strong>
+                    {fow.runs}-{fow.wicketNumber}
+                  </strong>{' '}
+                  ({fow.playerName}, {fow.oversDisplay})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Bowling table */}
+      <section aria-label="Bowling scorecard">
+        <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-300">Bowling</h3>
+        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-canvas">
+          <table className="w-full min-w-[440px] border-collapse text-left text-xs tabular-nums">
+            <thead>
+              <tr className="border-b border-slate-800 bg-panel/70 text-[11px] uppercase tracking-wider text-slate-400">
+                <th scope="col" className="px-3 py-2.5 font-semibold">
+                  Bowler
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  O
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  M
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  R
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  W
+                </th>
+                <th scope="col" className="px-2 py-2.5 text-right font-semibold">
+                  ECON
+                </th>
+                <th scope="col" className="px-3 py-2.5 text-right font-semibold">
+                  WD/NB
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {activeBowlers.map((row) => {
+                const isCurrent = active.status === 'live' && row.playerId === active.bowlerId;
+                return (
+                  <tr key={row.playerId} className={isCurrent ? 'bg-limeAccent/[0.05]' : ''}>
+                    <td className="px-3 py-2.5 font-semibold text-white">
+                      {row.name}
+                      {isCurrent ? ' *' : ''}
+                    </td>
+                    <td className="px-2 py-2.5 text-right text-slate-300">
+                      {formatCompletedOvers(row.legalBalls)}
+                    </td>
+                    <td className="px-2 py-2.5 text-right text-slate-300">{row.maidens}</td>
+                    <td className="px-2 py-2.5 text-right text-slate-300">{row.runsConceded}</td>
+                    <td className="px-2 py-2.5 text-right font-bold text-limeAccent">
+                      {row.wickets}
+                    </td>
+                    <td className="px-2 py-2.5 text-right text-slate-300">
+                      {formatEconomy(row.runsConceded, row.legalBalls)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-slate-400">
+                      {row.wides}/{row.noBalls}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

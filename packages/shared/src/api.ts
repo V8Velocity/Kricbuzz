@@ -185,3 +185,84 @@ export const AskResponseSchema = z.object({
   evidence: z.array(AskEvidenceRefSchema).optional(),
 });
 export type AskResponse = z.infer<typeof AskResponseSchema>;
+
+export const ScorecardBattingRowSchema = z.object({
+  playerId: z.string().min(1),
+  name: z.string().min(1),
+  shortName: z.string().min(1),
+  battingOrder: z.number().int().min(1).max(11),
+  runs: z.number().int().min(0),
+  balls: z.number().int().min(0),
+  fours: z.number().int().min(0),
+  sixes: z.number().int().min(0),
+  isOut: z.boolean(),
+  dismissalText: z.string().nullable(),
+});
+export type ScorecardBattingRow = z.infer<typeof ScorecardBattingRowSchema>;
+
+export const ScorecardBowlingRowSchema = z.object({
+  playerId: z.string().min(1),
+  name: z.string().min(1),
+  shortName: z.string().min(1),
+  legalBalls: z.number().int().min(0),
+  maidens: z.number().int().min(0),
+  runsConceded: z.number().int().min(0),
+  wickets: z.number().int().min(0),
+  wides: z.number().int().min(0),
+  noBalls: z.number().int().min(0),
+});
+export type ScorecardBowlingRow = z.infer<typeof ScorecardBowlingRowSchema>;
+
+export const ScorecardFallOfWicketSchema = z.object({
+  wicketNumber: z.number().int().min(1).max(10),
+  runs: z.number().int().min(0),
+  oversDisplay: z.string(),
+  playerId: z.string().min(1),
+  playerName: z.string().min(1),
+  seq: z.number().int().min(1),
+});
+export type ScorecardFallOfWicket = z.infer<typeof ScorecardFallOfWicketSchema>;
+
+export const ScorecardOverSummarySchema = z.object({
+  over: z.number().int().min(1).max(20),
+  runs: z.number().int().min(0),
+  wickets: z.number().int().min(0),
+  legalBalls: z.number().int().min(0).max(6),
+  bowlerId: z.string().min(1),
+});
+export type ScorecardOverSummary = z.infer<typeof ScorecardOverSummarySchema>;
+
+export const InningsScorecardDetailSchema = z.object({
+  inningsNumber: z.number().int().min(1).max(2),
+  battingTeamCode: z.string().min(2).max(5),
+  bowlingTeamCode: z.string().min(2).max(5),
+  runs: z.number().int().min(0),
+  wickets: z.number().int().min(0).max(10),
+  legalBalls: z.number().int().min(0),
+  oversDisplay: z.string(),
+  targetRuns: z.number().int().min(1).nullable(),
+  status: z.enum(['live', 'completed']),
+  strikerId: z.string().min(1),
+  nonStrikerId: z.string().min(1),
+  bowlerId: z.string().min(1),
+  extras: z.object({
+    wide: z.number().int().min(0),
+    noBall: z.number().int().min(0),
+    bye: z.number().int().min(0),
+    legBye: z.number().int().min(0),
+    total: z.number().int().min(0),
+  }),
+  batting: z.array(ScorecardBattingRowSchema),
+  bowling: z.array(ScorecardBowlingRowSchema),
+  fallOfWickets: z.array(ScorecardFallOfWicketSchema),
+  overs: z.array(ScorecardOverSummarySchema),
+});
+export type InningsScorecardDetail = z.infer<typeof InningsScorecardDetailSchema>;
+
+export const MatchScorecardResponseSchema = z.object({
+  matchId: z.string().min(1),
+  edition: z.number().int().min(1),
+  lastSeq: z.number().int().min(0),
+  innings: z.array(InningsScorecardDetailSchema),
+});
+export type MatchScorecardResponse = z.infer<typeof MatchScorecardResponseSchema>;

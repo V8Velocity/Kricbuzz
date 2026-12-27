@@ -7,9 +7,51 @@
   body {
     background-color: #090d11;
     color: #f1f5f9;
+    overflow-x: clip;
+  }
+
+  :focus-visible {
+    outline: 2px solid #c5ff45;
+    outline-offset: 2px;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@keyframes scorePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(197, 255, 69, 0.45);
+    color: #c5ff45;
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(197, 255, 69, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(197, 255, 69, 0);
+  }
+}
+
+.animate-score-pulse {
+  animation: scorePulse 750ms ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-score-pulse,
+  .animate-pulse {
+    animation: none !important;
+  }
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

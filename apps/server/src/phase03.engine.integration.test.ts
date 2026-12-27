@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   BallsResponseSchema,
   MatchDetailResponseSchema,
+  MatchScorecardResponseSchema,
   SimulateResponseSchema,
 } from '@krikbuzz/shared';
 import { createHubApp, type RunningHubApp } from './app.js';
@@ -150,6 +151,17 @@ describe('Phase 03 · Transactional delivery engine, concurrency lock, restart, 
       innings: 1,
       over: 2,
     });
+
+    // Verify GET /api/matches/demo/scorecard returns full batting, bowling, extras, and over breakdown
+    const scRes = await request(hub.app).get('/api/matches/demo/scorecard').expect(200);
+    const sc = MatchScorecardResponseSchema.parse(scRes.body);
+    expect(sc.edition).toBe(1);
+    expect(sc.lastSeq).toBe(7);
+    expect(sc.innings).toHaveLength(1);
+    expect(sc.innings[0]!.runs).toBe(9);
+    expect(sc.innings[0]!.extras.wide).toBe(1);
+    expect(sc.innings[0]!.overs).toHaveLength(1);
+    expect(sc.innings[0]!.overs[0]!.runs).toBe(9);
   });
 
   it('prevents duplicate workers from double-advancing the same tick using DB row lock + next_due_at', async () => {

@@ -232,3 +232,61 @@ npm run dev
 1. **Outbox retry dispatcher & Redis interruption reconciliation (Phase 10)**: Immediate post-commit Redis publish marks `event_outbox.published_at`, and `WebSocketHub` repairs live `seq` gaps whenever a newer ball arrives; full periodic outbox retry and Redis-outage last-event reconciliation across 2 hub instances arrive in Phase 10.
 2. **Local vs hosted 50-client benchmark scope**: The recorded `400ms` max latency is measured on local loopback (`127.0.0.1`) and includes DB commit time; hosted network RTT and multi-instance fan-out benchmarks will be reported separately in Phases 10 and 12.
 3. **Broadcast UI polish (Phase 05)**: Current web client proves the full realtime stream, cursor, reconnect states, and live ball feed cleanly; broadcast visual design, responsive 320–1440px layouts, full scorecard tabs, and runs-per-over chart arrive in Phase 05.
+
+---
+
+## Phase 05 · Broadcast-Quality Match Centre — COMPLETE
+
+**Completed**: 2026-12-27  
+**Environment**: Windows (`win32 10.0.26300 x64`, Node.js v22.20.0, Docker PostgreSQL 16 `:5433`, Redis 7 `:6379`, Chromium headless visual audit)
+
+### What Was Implemented
+
+1. **Broadcast Visual Identity, Local Licensed Fonts & Original Stadium Photography**:
+   - Applied `#090D11` canvas, `#13191F` surface panels, fine slate borders, off-white typography, `#C5FF45` lime primary actions, and restrained `#E5484D` wicket accents across all components.
+   - Installed and bundled locally served licensed fonts (`@fontsource/barlow-condensed` weights 600–800 for condensed tabular scoreboard numerals/headings + `@fontsource/inter` weights 400–700 for crisp UI copy) imported in `apps/web/src/main.tsx` (zero external Google Fonts runtime dependency).
+   - Generated original 16:9 floodlit night-stadium photography (clean pitch/stands, zero logos/text/watermarks) saved at `apps/web/public/images/stadium-hero.jpg` and layered beneath a high-contrast dark broadcast gradient in `ScoreboardHero.tsx`.
+   - Crafted original angled `K` emblem + `KRIKBUZZ LIVE` wordmark, crisp inline SVG flags for `IND` and `AUS`, and accessible multi-cue (shape + text + color) `DeliveryChip` badges in `apps/web/src/components/BrandAndFlags.tsx`.
+2. **Authoritative Scorecard Endpoint (`GET /api/matches/:id/scorecard`)**:
+   - Added `MatchScorecardResponseSchema` and supporting Zod schemas to `packages/shared/src/api.ts`, documented in `docs/API.md`, implemented public `GET /api/matches/:id/scorecard` in `apps/server/src/http/routes/matches.ts` backed by PostgreSQL `innings` + `matches` + `deliveries`, and added integration coverage in `apps/server/src/phase03.engine.integration.test.ts`.
+3. **Desktop `1440px` & Responsive `768px` / `390px` / `320px` Match Centre**:
+   - **Header (`BroadcastHeader.tsx`)**: Compact header with logo, `Match centre`, `Leaderboard`, `Ask the match`, live/stale/reconnect status badge, functional Bell popover toggling foreground wicket alert banners, and Account sign-in/join/sign-out controls (zero dead controls).
+   - **Desktop `1440px` Layout (`App.tsx`)**: Centered `max-w-[1280px]` container with `2:1` grid (`lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]`) and `20px` (`gap-5`) spacing; left column pairs the cinematic `ScoreboardHero` above keyboard-accessible (`ArrowLeft`/`ArrowRight`) `Live feed`, `Scorecard`, and `Analysis` tabs; right column pairs `PredictionPanel` directly above `ChatPanel`.
+   - **Mobile `390px` / `320px` & Tablet `768px`**: Compact scoreboard first, obvious next-over prediction banner immediately beneath the hero, `IntersectionObserver`-driven `StickyMiniScore` on scroll, safe-area padding (`viewport-fit=cover`, `safe-top`, `safe-bottom`), and 5-destination `MobileBottomNav` (`Match`, `Predict`, `Chat`, `Standings`, `Ask`).
+   - **Scoreboard & Feed (`ScoreboardHero.tsx`, `LiveFeedPanel.tsx`)**: Both team flags, bold condensed scores/overs/CRR/RRR/Target/Balls left, last-ball pill, this-over delivery chips, current batters & bowler, restrained pulse on changing `seq` (disabled under `prefers-reduced-motion`), and scroll-preserving `LiveFeedPanel` with unseen counter and lime `↑ Jump to live` button that never steals scroll position.
+   - **Complete Scorecard & Analysis (`ScorecardPanel.tsx`, `AnalysisPanel.tsx`)**: Innings switcher, full batting/dismissals/extras/total/yet-to-bat/fall-of-wickets/bowling tables; SVG Runs-per-Over bar chart with color+legend coding, red diamond wicket markers, Powerplay/Middle/Death phase cards, always-present screen-reader text table + toggleable visible table, and clean loading/stale/empty/offline/retry/error states.
+   - **Ask Drawer & Leaderboard (`AskDrawer.tsx`, `LeaderboardPanel.tsx`)**: Slide-over `Ask the match` drawer (Escape to close, connected to `POST /api/matches/:id/ask`, handles 429 rate limit + offline states cleanly) and real-data `LeaderboardPanel` (zero fabricated entries).
+4. **Automated Visual & Responsive Inspection (`scripts/inspect-responsive-ui.ts`, `npm run verify:ui`)**:
+   - Captures rendered production builds at `1440x900` (Live, Scorecard, Analysis + Ask drawer keyboard Esc), `768x1024`, `390x844` (initial + scrolled sticky mini-score), and `320x680`, asserting `overflowPx === 0`, `headerOverlapPx === 0`, `statusText === "Live"`, local fonts loaded (`["Barlow Condensed", "Inter"]`), `heroImageLoaded === true`, and `pageErrors.length === 0`.
+   - **Issues Caught & Fixed During Visual Inspection**:
+     1. Fixed `320px` header collision between `KRIKBUZZ LIVE` and the `• Live` pill via compact mobile logo sizing and tight mobile gap/padding (`headerOverlapPx: 0` verified across all 4 viewports).
+     2. Fixed initial WebSocket handshake race where `setMatches` ran before `cursorRef.current` initialized from the initial snapshot, causing the status pill to linger on `Catching up`; now `cursorRef` and `streamStore` initialize atomically before opening `/ws`, landing immediately on `Live`.
+     3. Increased Analysis SVG top headroom (`padTop: 38`, wicket diamonds lifted to `barY - 24`) so red wicket diamonds sit cleanly above run numbers.
+     4. Aligned mobile Batter/Bowler header labels (`R (B)` and `W/R (O)`) with visible mobile columns while revealing `4s/6s · SR` and `ECON` at `sm+`.
+     5. Upgraded disabled `Lock prediction` / `Send` buttons to crisp high-contrast slate styling so `#C5FF45` lime pops unmistakably once ready, and adjusted `Ov X` badge spacing in `MobileBottomNav`.
+
+### Observed Verification Evidence
+
+| Check                                             | Command                                | Observed Result                                                                                                                                                                                                                                                       |
+| ------------------------------------------------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Format & Lint                                     | `npm run format:check && npm run lint` | Passed (0 errors, 0 warnings)                                                                                                                                                                                                                                         |
+| Build & Typecheck                                 | `npm run build && npm run typecheck`   | `@krikbuzz/shared`, `@krikbuzz/server`, `@krikbuzz/web` built & typechecked cleanly; Barlow Condensed & Inter `.woff2`/`.woff` bundled locally in `apps/web/dist/assets/` (`index.js` `373.58 kB` / `105.71 kB` gz)                                                   |
+| Shared & Web unit tests                           | `npm run test:unit`                    | Shared `8/8` passed; Web `10/10` passed (`streamState.test.ts` 3/3, `drafts.test.ts` 4/4, `AnalysisPanel.test.ts` 1/1, `api.test.ts` 2/2)                                                                                                                             |
+| Responsive visual audit (320/390/768/1440px)      | `npm run verify:ui`                    | **PASS** — `overflowPx: 0`, `headerOverlapPx: 0`, `statusText: "Live"`, `loadedFonts: ["Barlow Condensed", "Inter"]`, `heroImageLoaded: true`, `pageErrors: []` across all 4 viewports; `stickyMiniScoreShown: true` at `390px`; all 7 screenshots visually inspected |
+| Server unit + integration suite (`krikbuzz_test`) | `npm run test:server`                  | `5 passed (5)`, **`36 passed (36)`** (including new `GET /api/matches/demo/scorecard` innings/batting/bowling/overs assertions in `phase03.engine.integration.test.ts`)                                                                                               |
+| Single-origin Vite proxy regression               | `npm run verify:proxy`                 | Verified `/api/health`, `/api/matches`, and native `/ws` via Vite proxy (`http://127.0.0.1:5174 -> http://127.0.0.1:60504`)                                                                                                                                           |
+
+### Changed / Added Files (Phase 05)
+
+- Root: `package.json`, `package-lock.json`, `scripts/inspect-responsive-ui.ts`
+- `packages/shared/`: `src/api.ts`
+- `apps/server/`: `src/http/routes/matches.ts`, `src/phase03.engine.integration.test.ts`
+- `apps/web/`: `index.html`, `package.json`, `public/images/stadium-hero.jpg`, `src/{App.tsx,index.css,main.tsx}`, `src/lib/api.ts`, `src/components/{AnalysisPanel.tsx,AnalysisPanel.test.ts,AskDrawer.tsx,BrandAndFlags.tsx,BroadcastHeader.tsx,LeaderboardPanel.tsx,LiveFeedPanel.tsx,MobileBottomNav.tsx,PredictionAndChat.tsx,ScoreboardHero.tsx,ScorecardPanel.tsx}`
+- `docs/`: `API.md`, `PROGRESS.md`
+
+### Remaining Risks & Known Gaps (Deferred to Subsequent Phases)
+
+1. **Prediction settlement & leaderboard scoring (Phase 06)**: `PredictionPanel` and `LeaderboardPanel` are live and wired to real REST/WS payloads; automated server-side settlement (`+10` / `0` points + streak tie-breakers) and `leaderboard` broadcast triggers plug into the Phase 03 hook in Phase 06.
+2. **Chat moderation, validation polish & concurrency load tests (Phase 07)**: `ChatPanel` streams real signed-in messages with zero fake chat; abuse controls, spam throttling, and load tests land in Phase 07.
+3. **Async AI commentary & grounded Ask intelligence (Phases 08–09)**: `AskDrawer` calls `POST /api/matches/:id/ask` cleanly, currently backed by the Phase 02 deterministic placeholder while full grounded match-state RAG and async commentary worker patching arrive in Phases 08–09.
+4. **Background Web Push notifications & offline PWA caching (Phase 11)**: The header Bell popover currently powers live foreground wicket alerts and explicitly notes that background Web Push activates in Phase 11.

@@ -11,8 +11,10 @@ import {
   CreateChatResponseSchema,
   CreatePredictionRequestSchema,
   CreatePredictionResponseSchema,
+  formatCompletedOvers,
   LeaderboardResponseSchema,
   MatchDetailResponseSchema,
+  MatchScorecardResponseSchema,
   MatchesListResponseSchema,
   SimulateRequestSchema,
   SimulateResponseSchema,
@@ -21,7 +23,7 @@ import {
 } from '@krikbuzz/shared';
 import type { ServerEnv } from '../../config/env.js';
 import type { AppDatabase } from '../../db/client.js';
-import { chatMessages, deliveries, predictions, users } from '../../db/schema.js';
+import { chatMessages, deliveries, innings, predictions, users } from '../../db/schema.js';
 import type { RealtimePublisher } from '../../lib/realtimeBus.js';
 import type { RedisHandle } from '../../lib/redis.js';
 import {
@@ -102,6 +104,67 @@ export function createMatchesRouter(options: MatchesRouterOptions): Router {
       }
 
       const payload = MatchDetailResponseSchema.parse({ match });
+      res.status(200).json(payload);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/matches/:id/scorecard', async (req, res, next) => {
+    try {
+      const matchId = readMatchId(req.params.id);
+      const match = await getMatchById(db, matchId);
+      if (!match) {
+        throw new AppError('NOT_FOUND', `Match "${matchId}" was not found.`);
+      }
+
+      const rawEdition = req.query.edition;
+      const edition =
+        rawEdition !== undefined && String(rawEdition).trim().length > 0
+          ? Number(rawEdition)
+          : match.currentEdition;
+
+      if (!Number.isInteger(edition) || edition < 1) {
+        throw new AppError('VALIDATION_ERROR', 'Edition must be a positive integer.');
+      }
+
+      const rows = await db
+        .select()
+        .from(innings)
+        .where(and(eq(innings.matchId, matchId), eq(innings.edition, edition)))
+        .orderBy(asc(innings.inningsNumber));
+
+      const payload = MatchScorecardResponseSchema.parse({
+        matchId: match.id,
+        edition,
+        lastSeq: match.lastSeq,
+        innings: rows.map((row) => ({
+          inningsNumber: row.inningsNumber,
+          battingTeamCode: row.battingTeamCode,
+          bowlingTeamCode: row.bowlingTeamCode,
+          runs: row.runs,
+          wickets: row.wickets,
+          legalBalls: row.legalBalls,
+          oversDisplay: formatCompletedOvers(row.legalBalls),
+          targetRuns: row.targetRuns,
+          status: row.status,
+          strikerId: row.strikerId,
+          nonStrikerId: row.nonStrikerId,
+          bowlerId: row.bowlerId,
+          extras: {
+            wide: row.extrasWide,
+            noBall: row.extrasNoBall,
+            bye: row.extrasBye,
+            legBye: row.extrasLegBye,
+            total: row.extrasWide + row.extrasNoBall + row.extrasBye + row.extrasLegBye,
+          },
+          batting: row.scorecard.batting,
+          bowling: row.scorecard.bowling,
+          fallOfWickets: row.scorecard.fallOfWickets,
+          overs: row.scorecard.overs,
+        })),
+      });
+
       res.status(200).json(payload);
     } catch (err) {
       next(err);

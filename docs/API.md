@@ -357,6 +357,7 @@ Security guarantees:
 | Method & Path                            | Access                   | Notes                                                                                                   |
 | ---------------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `GET /api/health`, `/api/matches`, `:id` | Public                   | Live public reads                                                                                       |
+| `GET /api/matches/:id/scorecard`         | Public                   | Full edition innings scorecard (batting, bowling, extras, fall of wickets, per-over totals)             |
 | `GET /api/matches/:id/balls?since=<seq>` | Public                   | Ascending `deliveries` where `seq > since` across all innings and editions (live in Phase 03)           |
 | `GET /api/matches/:id/leaderboard`       | Public                   | Settled edition standings, never exposes emails (settlement arrives in Phase 06)                        |
 | `GET /api/matches/:id/chat`              | Public                   | Recent approved messages, never exposes emails (cursor pagination & moderation arrive in Phase 07)      |

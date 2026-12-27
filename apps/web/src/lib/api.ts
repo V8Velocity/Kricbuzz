@@ -1,5 +1,6 @@
 import {
   ApiErrorResponseSchema,
+  AskResponseSchema,
   AuthMeResponseSchema,
   AuthResponseSchema,
   BallsResponseSchema,
@@ -9,8 +10,10 @@ import {
   HealthResponseSchema,
   LeaderboardResponseSchema,
   MatchDetailResponseSchema,
+  MatchScorecardResponseSchema,
   MatchesListResponseSchema,
   type AppErrorCode,
+  type AskResponse,
   type AuthResponse,
   type ChatMessage,
   type CreatePredictionRequest,
@@ -18,6 +21,7 @@ import {
   type HealthResponse,
   type LeaderboardResponse,
   type LoginRequest,
+  type MatchScorecardResponse,
   type MatchSummary,
   type PredictionRecord,
   type SanitizedUser,
@@ -250,6 +254,47 @@ export async function fetchLeaderboard(
   }
   const json: unknown = await response.json();
   return LeaderboardResponseSchema.parse(json);
+}
+
+export async function fetchScorecard(
+  matchId: string,
+  edition?: number,
+  signal?: AbortSignal,
+): Promise<MatchScorecardResponse> {
+  const query = edition !== undefined ? `?edition=${edition}` : '';
+  const response = await fetch(`/api/matches/${encodeURIComponent(matchId)}/scorecard${query}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  const json: unknown = await response.json();
+  return MatchScorecardResponseSchema.parse(json);
+}
+
+export async function askMatch(
+  matchId: string,
+  question: string,
+  token?: string | null,
+): Promise<AskResponse> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const response = await fetch(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ question }),
+  });
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+  const json: unknown = await response.json();
+  return AskResponseSchema.parse(json);
 }
 
 /**
